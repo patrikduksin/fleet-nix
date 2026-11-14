@@ -9,7 +9,7 @@ tooling) and imports `fleet.nixosModules.default`.
 
 ## What every machine gets
 
-- **Base** (`modules/base.nix`): user `patrik` with my SSH keys (also root),
+- **Base** (`modules/base.nix`): user `patrikduksin` (my name on every machine) with my SSH keys (also root),
   passwordless sudo, SSH by key only, Tailscale kept up, mosh, flakes, weekly GC.
   **Tailscale SSH** is on: every fleet machine (`tag:t3-fleet`, or `tag:fleet`
   for one without T3 Code) SSHes into every other with no keys, as the tailnet

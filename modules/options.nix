@@ -6,14 +6,14 @@ in
   options.fleet = {
     user = mkOption {
       type = types.str;
-      default = "patrik";
+      default = "patrikduksin";
       description = "The one login user; T3 Code runs as this user.";
     };
 
     sshKeys = mkOption {
       type = types.listOf types.str;
       default = [
-        # The fleet hub's key (patrik@fleet-hub), which t3-fleet-link uses to
+        # The fleet hub's key (made as patrik@fleet-hub), which t3-fleet-link uses to
         # mint pairing codes on the other machines.
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAw25RzoXFsoOdAJ44kms31tS9Bc91CdVviiEJwFcE60"
         # The hub's key before its reinstall.

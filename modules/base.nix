@@ -9,6 +9,7 @@ in
 
   users.users.${cfg.user} = {
     isNormalUser = true;
+    uid = lib.mkDefault 1000; # pinned, so renaming the user keeps its files
     extraGroups = [ "wheel" ];
     openssh.authorizedKeys.keys = cfg.sshKeys;
     linger = true; # user services (T3 Code) run without a login

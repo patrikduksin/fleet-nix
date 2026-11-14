@@ -1,5 +1,5 @@
 {
-  description = "patrik's machine fleet: shared NixOS base, T3 Code, one MCP for every machine";
+  description = "patrikduksin's machine fleet: shared NixOS base, T3 Code, one MCP for every machine";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
