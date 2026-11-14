@@ -13,8 +13,10 @@ in
     sshKeys = mkOption {
       type = types.listOf types.str;
       default = [
-        # The fleet hub's key, which t3-fleet-link uses to mint pairing codes
-        # on the other machines.
+        # The fleet hub's key (patrik@fleet-hub), which t3-fleet-link uses to
+        # mint pairing codes on the other machines.
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAw25RzoXFsoOdAJ44kms31tS9Bc91CdVviiEJwFcE60"
+        # The hub's key before its reinstall.
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICSxFm0zinAS9uxhTlguuT1u7nvqAlfzZw3vPysaZ4rD"
         # Laptops
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL06BFsEXkBaJeoY9TM0KICt2a7rk2WxEazAZJGM3YRw"

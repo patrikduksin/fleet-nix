@@ -41,6 +41,10 @@ in
   services.tailscale = {
     enable = true;
     openFirewall = true;
+    # Tailscale SSH: machine-to-machine SSH over the tailnet with no keys to
+    # copy around; who may reach whom is the tailnet policy's `ssh` rules.
+    # OpenSSH with fleet.sshKeys stays as the fallback (and serves publicSsh).
+    extraSetFlags = [ "--ssh" ];
   };
   # The tailnet is the way in, so keep tailscaled up no matter how it exits.
   systemd.services.tailscaled = {

@@ -11,6 +11,9 @@ tooling) and imports `fleet.nixosModules.default`.
 
 - **Base** (`modules/base.nix`): user `patrik` with my SSH keys (also root),
   passwordless sudo, SSH by key only, Tailscale kept up, mosh, flakes, weekly GC.
+  **Tailscale SSH** is on: every fleet machine (`tag:t3-fleet`, or `tag:fleet`
+  for one without T3 Code) SSHes into every other with no keys, as the tailnet
+  policy's `ssh` rules allow; OpenSSH with the keys stays as the fallback.
   **Nothing is public**: SSH and every service answer on the tailnet only (no
   ping, no mDNS); the one open port is Tailscale's own WireGuard (UDP 41641).
   `fleet.publicSsh = true` opens SSH on 22 for a machine that needs it. With
