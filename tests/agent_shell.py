@@ -208,6 +208,27 @@ def other_shells(work, env):
         assert first["DISPLAY"] != second["DISPLAY"]
         assert shell(claude) == first
         assert shell(t3, login=True) == second
+        # A T3-only login must also protect non-login Bash children.
+        for prefix in ("env -u DISPLAY", "env T3CODE_THREAD_ID=unrelated"):
+            sp.run(
+                [
+                    "bash",
+                    "-lc",
+                    prefix
+                    + """ bash -c 'test -z "$DISPLAY$XAUTHORITY$FLEET_SPACE_ID"'""",
+                ],
+                env=t3,
+                cwd=work,
+                check=True,
+            )
+        custom = work / "custom.sh"
+        custom.write_text("export CUSTOM_HOOK=yes\n")
+        sp.run(
+            ["bash", "-lc", 'test "$CUSTOM_HOOK" = yes && test -n "$FLEET_SPACE_ID"'],
+            env=dict(t3, BASH_ENV=str(custom)),
+            cwd=work,
+            check=True,
+        )
         # Simulate the Claude heredoc path, where Bash can skip BASH_ENV.
         no_hook = {k: v for k, v in claude.items() if k != "BASH_ENV"}
         assert shell(no_hook, f". {shlex.quote(str(session))}; ") == first

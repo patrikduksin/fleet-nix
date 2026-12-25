@@ -108,7 +108,9 @@ Codex sets `BASH_ENV` and disables shell snapshots to avoid restoring an old
 display. Claude Code uses `BASH_ENV` and a `SessionStart` hook from
 `/etc/claude-code/managed-settings.d/fleet-display.json`. T3 clients that
 provide the same `T3CODE_THREAD_ID` to the server and a non-interactive Bash
-login shell can also use the hook. Clients without a matching identity can use
+login shell can also use the hook. On attachment, that shell passes the hook
+to nested Bash commands unless the caller has set its own `BASH_ENV`.
+Clients without a matching identity can use
 `fleet-space run ID`. Set `fleet.desktop.shellIntegration = false;` to keep
 manual launching and the desktop MCP while disabling the shell settings.
 

@@ -60,6 +60,9 @@ _fleet_bind_agent_display() {
     export DISPLAY="$display" XAUTHORITY="$home/Xauthority"
     export FLEET_SPACE_ID="${home##*/fleet-space-}" FLEET_SPACE_DISPLAY="$display"
     export CHROME_USER_DATA_DIR="${CHROME_USER_DATA_DIR:-$home/chromium}"
+    # When /etc/profile attached a T3 login shell, its non-login children
+    # also need to recheck the binding. Respect an existing startup file.
+    if [[ ! -v BASH_ENV ]]; then export BASH_ENV="${BASH_SOURCE[0]}"; fi
     unset WAYLAND_DISPLAY SESSION_MANAGER XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID
 }
 _fleet_bind_agent_display
