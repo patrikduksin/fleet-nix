@@ -125,9 +125,15 @@ def move(space, x: int, y: int):
 @tool
 def drag(space, x1: int, y1: int, x2: int, y2: int):
     """Drag with the left mouse button."""
-    space.run(
-        "xdotool", *point(x1, y1), "mousedown", "1", *point(x2, y2), "mouseup", "1"
-    )
+    # Openbox starts a drag on the first motion past its threshold. Give it
+    # time to grab the pointer and receive further motion before releasing.
+    args = [*point(x1, y1), "mousedown", "1"]
+    steps = 10
+    for i in range(1, steps + 1):
+        x = x1 + (x2 - x1) * i // steps
+        y = y1 + (y2 - y1) * i // steps
+        args.extend(["sleep", "0.02", *point(x, y)])
+    space.run("xdotool", *args, "sleep", "0.02", "mouseup", "1")
 
 
 @tool

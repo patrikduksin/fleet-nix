@@ -159,6 +159,8 @@ def main():
                 "xterm",
                 "-fa",
                 "DejaVu Sans Mono",
+                "-geometry",
+                "65x25+400+290",
                 "-T",
                 "agent-a",
                 "-e",
@@ -170,13 +172,24 @@ def main():
         )
         eventually(lambda: "agent-a" in a.call("windows"))
         assert "agent-a" not in b.call("windows")
+
+        def terminal_position():
+            row = next(
+                s for s in a.call("windows").splitlines() if s.endswith(" agent-a")
+            )
+            fields = dict(item.split("=", 1) for item in row.split() if "=" in item)
+            return int(fields["X"]), int(fields["Y"])
+
+        # Drag the Openbox title bar and verify the actual window displacement.
+        x, y = terminal_position()
+        a.call("drag", x1=x + 150, y1=y - 10, x2=x + 30, y2=y + 50)
+        eventually(lambda: terminal_position() == (x - 120, y + 60))
         a.call("type_text", text="typed from agent A")
         a.call("key", keys="Return")
         eventually(lambda: (dirs[0] / "test-input").exists())
         assert (dirs[0] / "test-input").read_text() == "typed from agent A"
         b.call("move", x=1, y=2)
         b.call("click", x=1, y=2)
-        b.call("drag", x1=1, y1=2, x2=5, y2=6)
         b.call("scroll", x=5, y=6)
         for c in (a, b):
             c.call("open_url", url="http://127.0.0.1:1/")
