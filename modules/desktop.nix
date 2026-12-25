@@ -10,6 +10,8 @@ let
   cfg = fleet.desktop;
   enabled = cfg.enable && cfg.agentSpaces;
   mcp = enabled && cfg.desktopMcp;
+  autoDisplay = mcp && cfg.shellIntegration;
+  shellHook = "/etc/fleet/agent-shell.sh";
   package = import ../packages/desktop { inherit cfg pkgs; };
   command = "/run/current-system/sw/bin/fleet-desktop-mcp";
   instructions = ''
@@ -37,12 +39,18 @@ let
     - Use headless tests where possible. ${
       if mcp then "Call fleet_desktop screen_info" else "Use fleet-space hold"
     }
-      for your own desktop. Start GUI apps with `fleet-space run ID COMMAND [ARGS...]`.
+      for your own desktop. Start managed GUI apps with `fleet-space run ID COMMAND [ARGS...]`.
       Keep the shared desktop and other sessions untouched. Use `fleet-space list`
       for viewing instructions. Let the user enter logins directly in their viewer.
-      Screens share the Unix account, files and network. Private desktop apps
-      and terminals block sudo through `NoNewPrivileges`. Close your screen
-      after use. Chromium profiles on these screens are temporary.
+      Screens share the Unix account, files and network. Only apps launched
+      through the desktop service inherit its memory limit and NoNewPrivileges
+      (sudo is blocked). Close your screen after use. Chromium profiles on
+      these screens are temporary.
+  ''
+  + lib.optionalString autoDisplay ''
+    - New agent Bash commands inherit DISPLAY, XAUTHORITY and FLEET_SPACE_ID
+      after screen_info. Check `echo "$DISPLAY"` against screen_info before
+      using X11. If they differ, launch the app with its screen_info ID.
   ''
   + fleet.agentInstructions.extra;
 in
@@ -63,6 +71,11 @@ in
         type = types.bool;
         default = true;
         description = "Register the desktop MCP for the native agent CLIs.";
+      };
+      shellIntegration = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Connect new agent Bash commands to their session's private MCP display.";
       };
       maxSpaces = mkOption {
         type = types.ints.between 1 99;
@@ -110,7 +123,50 @@ in
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "fleet-codex.toml" (
         lib.optionalAttrs fleet.agentInstructions.enable { developer_instructions = instructions; }
         // lib.optionalAttrs mcp { mcp_servers.fleet_desktop.command = command; }
+        // lib.optionalAttrs autoDisplay {
+          # A captured shell environment can overwrite DISPLAY after BASH_ENV.
+          features.shell_snapshot = false;
+          shell_environment_policy.set = {
+            BASH_ENV = shellHook;
+            FLEET_AGENT = "codex";
+          };
+        }
       );
+    })
+    (lib.mkIf autoDisplay {
+      environment.etc."fleet/agent-shell.sh".source = ../packages/desktop/agent-shell.sh;
+      # T3 providers with login shells can identify themselves by thread ID.
+      # Leave the environment of human and unrelated shells alone.
+      programs.bash.loginShellInit = ''
+        if [ -n "''${BASH_VERSION:-}" ] && [ -z "''${PS1:-}" ] &&
+           [ -n "''${T3CODE_THREAD_ID:-}" ] && [ "''${BASH_ENV:-}" != "${shellHook}" ]; then
+          . ${shellHook}
+        fi
+      '';
+      # Bash can skip BASH_ENV when stdin is a socket. Claude also sources
+      # each SessionStart env file before its shell commands, including heredocs.
+      environment.etc."claude-code/managed-settings.d/fleet-display.json".source =
+        (pkgs.formats.json { }).generate "fleet-display.json"
+          {
+            env = {
+              BASH_ENV = shellHook;
+              FLEET_AGENT = "claude";
+            };
+            hooks.SessionStart = [
+              {
+                hooks = [
+                  {
+                    type = "command";
+                    command = ''
+                      case "$CLAUDE_ENV_FILE" in
+                        */session-env/*/sessionstart-hook-*.sh) printf '%s\n' '. ${shellHook}' >> "$CLAUDE_ENV_FILE" ;;
+                      esac
+                    '';
+                  }
+                ];
+              }
+            ];
+          };
     })
     (lib.mkIf mcp {
       environment.systemPackages = [

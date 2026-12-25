@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from space import Space, info, spawn
 
 TOOLS = {}
+SHELL_INTEGRATION = os.getenv("FLEET_SHELL_INTEGRATION") == "true"
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 WHEEL = {"up": "4", "down": "5", "left": "6", "right": "7"}
 
@@ -42,7 +43,13 @@ def tool(fn):
 @tool
 def screen_info(space):
     """Start or locate this session's private desktop. Includes viewer and app launch instructions."""
-    return info(space.key)
+    message = info(space.key)
+    if (space.home / "agent").is_file():
+        message += (
+            '\nCheck echo "$DISPLAY" in a new Bash command. Use fleet-space run '
+            "for managed apps or if the display doesn't match."
+        )
+    return message
 
 
 @tool
@@ -189,6 +196,29 @@ def close_screen(space):
     return "Screen closed"
 
 
+def session_key(params):
+    # Codex sends the native thread on each call, even when a single stdio
+    # process serves multiple threads. Never guess from a PID, cwd or screen.
+    meta = params.get("_meta", {})
+    if not isinstance(meta, dict):
+        raise TypeError("invalid MCP metadata")
+    thread = meta.get("threadId")
+    if thread is not None:
+        if not isinstance(thread, str) or not thread:
+            raise ValueError("invalid MCP thread ID")
+        return "codex:" + thread
+    # Match the shell's choice when a nested CLI inherits its parent's IDs.
+    active = os.getenv("FLEET_AGENT")
+    for provider, name in (
+        ("claude", "CLAUDE_CODE_SESSION_ID"),
+        ("codex", "CODEX_THREAD_ID"),
+        ("t3", "T3CODE_THREAD_ID"),
+    ):
+        if (not active or active == provider) and (value := os.getenv(name)):
+            return f"{provider}:{value}"
+    return None  # anonymous stdio clients still get their own manual desktop
+
+
 def call(sessions, params):
     try:
         fn, _schema = TOOLS[params["name"]]
@@ -197,9 +227,7 @@ def call(sessions, params):
         for k, v in args.items():
             if type(v) is not fn.__annotations__[k]:
                 raise ValueError(f"wrong type for {k}")
-        sid = (params.get("_meta") or {}).get("threadId") or os.getenv(
-            "CLAUDE_CODE_SESSION_ID", "stdio"
-        )
+        sid = session_key(params)
         if fn is close_screen:
             result = fn(sessions.pop(sid, None))
         else:
@@ -209,7 +237,7 @@ def call(sessions, params):
                     "This desktop stopped. Use screen_info to start a new one."
                 )
             if sid not in sessions:
-                sessions[sid] = Space()
+                sessions[sid] = Space(sid if SHELL_INTEGRATION else None)
             result = fn(sessions[sid], **args)
         if isinstance(result, bytes):
             item = {
@@ -252,7 +280,7 @@ def serve():
                     "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                     "serverInfo": {"name": "fleet_desktop", "version": "1.0"},
                     "capabilities": {"tools": {}},
-                    "instructions": "Call screen_info for a private screen. Use fleet-space run ID for GUI programs. Close it when done.",
+                    "instructions": "Call screen_info before GUI work. Use fleet-space run ID for managed apps. Close the screen when done.",
                 }
             elif method == "ping":
                 out["result"] = {}

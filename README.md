@@ -41,10 +41,27 @@ pointer, keyboard, X cookie and Chromium profile. Other apps can still share
 profile data. **All agents share one Unix account, files and network.** A
 private desktop prevents input collisions. Treat every agent as trusted.
 
+After `screen_info`, new agent Bash commands pick up the matching `DISPLAY`,
+`XAUTHORITY` and `FLEET_SPACE_ID`. For example, an X11 check can now run from
+the project's dev shell without copying a display number. Compare the output
+of the first command with `screen_info` before using the screen.
+
+```sh
+printf '%s %s\n' "$FLEET_SPACE_ID" "$DISPLAY"
+fleet-space run "$FLEET_SPACE_ID" xterm
+```
+
+Use the ID from `screen_info` directly if those values are missing or differ.
+Already running shells keep their environment. New commands stop picking up
+the screen after `close_screen`. For a headless subprocess, use
+`env -u DISPLAY FLEET_HEADLESS=1 bash -c '…'`. The hook preserves explicit
+displays such as SSH forwarding and `xvfb-run` and clears the shared `:0`.
+
 The normal agent shell has passwordless sudo. Use `sudo -n` for authorized
-admin work so a command cannot wait for a password. Private desktop apps,
-including their terminals, inherit `NoNewPrivileges`, which blocks elevation
-through sudo. Run administrative commands from the normal agent shell.
+admin work so a command cannot wait for a password. Inheriting X11 leaves
+that shell's privileges and resource limits unchanged. Launch GUI apps via
+`fleet-space run` or `open_url` to use the desktop's private bus, memory
+limit and `NoNewPrivileges`, which blocks sudo in those apps and terminals.
 
 From a terminal on the existing desktop, including XFCE over Moonlight, run
 
@@ -84,6 +101,16 @@ Local settings can take precedence. Both CLIs get a stdio server named
 It leaves other servers, user instructions and approval settings alone.
 For T3 clients with a separate MCP registry, add that same command as an
 environment stdio server. Existing sessions may need a new thread to discover it.
+
+The hook at `/etc/fleet/agent-shell.sh` reads a session marker in the screen's
+owner-only runtime directory. It only attaches to a single matching live screen.
+Codex sets `BASH_ENV` and disables shell snapshots to avoid restoring an old
+display. Claude Code uses `BASH_ENV` and a `SessionStart` hook from
+`/etc/claude-code/managed-settings.d/fleet-display.json`. T3 clients that
+provide the same `T3CODE_THREAD_ID` to the server and a non-interactive Bash
+login shell can also use the hook. Clients without a matching identity can use
+`fleet-space run ID`. Set `fleet.desktop.shellIntegration = false;` to keep
+manual launching and the desktop MCP while disabling the shell settings.
 
 ### Recovery and diagnostics
 
@@ -136,6 +163,7 @@ fleet = {
     enable = true;
     agentSpaces = true;
     desktopMcp = true;
+    shellIntegration = true;
     maxSpaces = 40;
     memoryPerSpace = "6G";
     swapPerSpace = "1G";
@@ -154,7 +182,8 @@ definition first. Rebuild and start new agent sessions to pick up changes.
 
 Run `nix flake check` on x86-64 Linux with KVM for the unit tests and the
 NixOS VM integration test. The VM exercises the real CLIs, passwordless and
-password-required sudo, two desktops with elevation blocked,
+password-required sudo, per-thread display inheritance, nested shells,
+two managed desktops with elevation blocked,
 viewer access, browser isolation, hard client termination, disk pressure,
 watchdog activation and intentional Tailscale stops.
 

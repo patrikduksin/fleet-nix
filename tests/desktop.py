@@ -21,9 +21,9 @@ def eventually(check):
 
 
 class Client:
-    def __init__(self):
+    def __init__(self, env=None):
         self.proc = sp.Popen(
-            ["fleet-desktop-mcp"], text=True, stdin=sp.PIPE, stdout=sp.PIPE
+            ["fleet-desktop-mcp"], text=True, stdin=sp.PIPE, stdout=sp.PIPE, env=env
         )
         self.n = 0
 

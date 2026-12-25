@@ -95,6 +95,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f"rm {data}/pressure")
     machine.wait_until_succeeds("grep -x armed /run/user/1000/fleet-t3-reserve/state", timeout=20)
     machine.succeed(as_user("FLEET_TEST_MAX_TWO=1 timeout 150 ${pkgs.python3}/bin/python3 ${./desktop.py}"))
+    machine.succeed(as_user("timeout 120 ${pkgs.python3}/bin/python3 -B ${./.}/agent_shell.py"))
     machine.succeed(as_user("test -z \"$(fleet-space list)\""))
     machine.succeed(as_user("systemctl --user stop fleet-t3-reserve && test ! -e $XDG_RUNTIME_DIR/fleet-t3-reserve"))
   '';

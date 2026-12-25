@@ -25,6 +25,7 @@ pkgs.runCommand "fleet-desktop" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
       --add-flags "-Es $out/lib/''${pair#*:}.py" \
       --prefix PATH : ${lib.makeBinPath tools} \
       --set FLEET_OPENBOX_CONFIG ${pkgs.openbox}/etc/xdg:/etc/xdg \
+      --set FLEET_SHELL_INTEGRATION ${lib.boolToString (cfg.desktopMcp && cfg.shellIntegration)} \
       --set FLEET_MAX_SPACES ${toString cfg.maxSpaces} \
       --set FLEET_SPACE_MEMORY ${lib.escapeShellArg cfg.memoryPerSpace} \
       --set FLEET_SPACE_SWAP ${lib.escapeShellArg cfg.swapPerSpace}

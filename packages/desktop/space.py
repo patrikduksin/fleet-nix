@@ -208,7 +208,7 @@ def worker():
 
 
 class Space:
-    def __init__(self):
+    def __init__(self, session=None):
         self.key = secrets.token_hex(6)
         self.home = directory(self.key)
         self.unit = self.home.name + ".service"
@@ -257,6 +257,17 @@ class Space:
             line = self.process.stdout.readline().strip()
             if re.fullmatch(r":[0-9]+", line):
                 self.display = line
+                # The worker's 0700 RuntimeDirectory is removed even on
+                # SIGKILL. Never turn an external session ID into a pathname.
+                if session and re.fullmatch(
+                    r"[a-z0-9]+:[a-zA-Z0-9._:%-]{1,512}", session
+                ):
+                    try:
+                        with (self.home / "agent").open("x") as marker:
+                            marker.write(session + "\n")
+                    except OSError:
+                        self.close()
+                        raise
                 return
         self.close()
         raise RuntimeError(
