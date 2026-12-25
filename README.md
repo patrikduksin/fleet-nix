@@ -27,6 +27,120 @@ tooling) and imports `fleet.nixosModules.default`.
   reaches every machine within 2 hours. A failed build changes nothing; a failed
   reboot build reboots into the current generation.
   Logs: `journalctl -u fleet-update-switch`, `journalctl -u fleet-update-reboot -b -1`.
+- **Agent desktops** give each session a temporary screen. See [Using private desktops](#using-private-desktops).
+- **Recovery and diagnostics** include a hardware watchdog where available,
+  local network recovery, a disk reserve and `fleet-doctor`.
+
+## Using private desktops
+
+In a fresh Codex or Claude Code session, ask the agent to call `fleet_desktop`'s
+`screen_info`, open the app with `open_url` and take a screenshot. The first
+desktop call starts a 1440×900 Xvnc server with Openbox and a private D-Bus
+session. Shell-only work costs no desktop memory. Each session has a separate
+pointer, keyboard, X cookie and Chromium profile. Other apps can still share
+profile data. **All agents share one Unix account and its privileges.** A
+private desktop prevents input collisions. Treat every agent as trusted.
+
+From a terminal on the existing desktop, including XFCE over Moonlight, run
+
+```sh
+fleet-space list
+fleet-space view ID
+fleet-space view ID --control
+```
+
+The first viewer is read-only. Use the second to type or click, for example
+to sign in. To view remotely, run the SSH tunnel printed by `fleet-space list`
+on your client, then open `vnc://127.0.0.1:5901`. Change the local port for
+a second viewer. Use a trusted client and close the tunnel afterwards. Anyone
+with access to that client's forwarded port can control the screen. On the host
+VNC only listens on a mode 0600 Unix socket inside a mode 0700 runtime directory.
+There is no VNC password, public listener or additional Tailscale Serve route.
+
+For a manual session, run `fleet-space hold` and leave it open. In another shell,
+run `fleet-space run ID xterm` or `fleet-space run ID ./my-app` in the project
+directory. The launcher passes arguments directly and prints the PID. It uses
+the desktop service's environment. Invoke a dev shell explicitly if needed.
+Read app logs with `journalctl --user -u fleet-space-ID.service`.
+
+Use `close_screen` in the agent or press Enter in `hold`. Closing the owning
+MCP connection also ends its services. Each service runs its apps in one memory
+cgroup. systemd removes the runtime directory, including the Chromium profile,
+when the service stops. A long-lived MCP client can retain its screen between
+turns. Close it explicitly when done.
+
+### Agent configuration
+
+`/etc/fleet/AGENTS.md` is the shared guide. Codex loads it as system defaults
+in `/etc/codex/config.toml`, and Claude Code reads `/etc/claude-code/CLAUDE.md`.
+Local settings can take precedence. Both CLIs get a stdio server named
+`fleet_desktop` at `/run/current-system/sw/bin/fleet-desktop-mcp`. The user unit
+`fleet-claude-mcp` adds it through Claude's CLI only if the name is free.
+It leaves other servers, user instructions and approval settings alone.
+For T3 clients with a separate MCP registry, add that same command as an
+environment stdio server. Existing sessions may need a new thread to discover it.
+
+### Recovery and diagnostics
+
+Run `fleet-doctor` as the fleet user for a read-only local check. Add `--fleet`
+to check tagged T3 peers through SSH, or `--json` for machine-readable results.
+A failure exits 1. Offline peers, peers with only T3 installed and missing
+watchdog hardware produce warnings. SSH uses known host keys and never pairs
+or restarts machines. Use `fleet-t3` for CLI operations against the running
+server between updates. It selects the server's binary while a newer nightly
+is waiting for the next reboot.
+
+- systemd requests a 30-second runtime watchdog and a two-minute reboot
+  watchdog. The kernel restarts ten seconds after a panic. Verify the driver
+  with `cat /sys/class/watchdog/watchdog0/{identity,state,timeout}`.
+- `fleet-network-watchdog.timer` runs every two minutes. After three consecutive
+  failures it can restart a wedged, active tailscaled or reconfigure the last
+  default interface if all default routes disappeared and networkd still
+  manages that link with carrier. It retries a continuous fault at most once
+  per 30 minutes. It respects stopped and login-required states and never reboots.
+  See `journalctl -u fleet-network-watchdog`.
+- `fleet-t3-reserve` allocates 4 GiB in an unnamed file on the T3 data
+  filesystem. Every five seconds it checks free space. Below 2 GiB it closes
+  the file, returning the blocks to **all** writers. It rearms at 8 GiB
+  free. This buys time to clean up. Sustained writes can exhaust the space
+  again. No partition changes, data migration or automatic file deletion
+  occur. Keep separate backups. Check `journalctl --user -u fleet-t3-reserve`.
+
+### Host overrides
+
+All features below default to enabled. A host can override just the options it
+needs in its own NixOS configuration.
+
+```nix
+fleet = {
+  desktop = {
+    enable = true;
+    agentSpaces = true;
+    desktopMcp = true;
+    maxSpaces = 40;
+    memoryPerSpace = "6G";
+    swapPerSpace = "1G";
+  };
+  watchdog = { hardware = true; network = true; };
+  storage = { protectT3 = true; reserveMiB = 4096; releaseBelowMiB = 2048; };
+  agentInstructions = { enable = true; extra = ""; };
+};
+```
+
+Disabling either `desktop.enable` or `desktop.agentSpaces` removes the desktop
+package and system registration. If you disable MCP or roll back, remove the
+CLI-created user entry with `claude mcp remove --scope user fleet_desktop` and
+remove any separate T3 environment registration. Check for any custom
+definition first. Rebuild and start new agent sessions to pick up changes.
+
+Run `nix flake check` on x86-64 Linux with KVM for the unit tests and the
+NixOS VM integration test. The VM exercises the real CLIs, two desktops,
+viewer access, browser isolation, hard client termination, disk pressure,
+watchdog activation and intentional Tailscale stops.
+
+The private desktop design and MCP interface draw on
+[T3OS](https://github.com/pingdotgg/t3os/tree/b3b7d76ab70ebf507cc415c776f00014d41d9bab).
+See the [upstream MIT notice](packages/desktop/LICENSE.t3os).
 
 ## One MCP for the fleet
 
@@ -49,7 +163,7 @@ tooling) and imports `fleet.nixosModules.default`.
   with full access, renews links a week before their 30 days run out, and
   unlinks machines that lose the tag. Run it now on the hub:
   `systemctl --user start t3-fleet-link`; logs: `journalctl --user -u t3-fleet-link`;
-  links: `t3 environment list`.
+  links: `fleet-t3 environment list`.
 - It mints each machine's pairing code over SSH with the hub's key, which is in
   `fleet.sshKeys`; if the hub is reinstalled, put its new key there.
 - The tailnet policy names the tag's owner (`tagOwners`: admins); with

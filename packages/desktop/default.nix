@@ -1,0 +1,32 @@
+{ pkgs, cfg }:
+let
+  inherit (pkgs) lib;
+  tools = with pkgs; [
+    tigervnc
+    openbox
+    xauth
+    xdotool
+    xprop
+    xdpyinfo
+    imagemagick
+    dbus
+    systemd
+    chromium
+    xterm
+  ];
+in
+pkgs.runCommand "fleet-desktop" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+  mkdir -p "$out/bin" "$out/lib"
+  cp ${./space.py} "$out/lib/space.py"
+  cp ${./mcp.py} "$out/lib/mcp.py"
+  cp ${./LICENSE.t3os} "$out/lib/LICENSE.t3os"
+  for pair in fleet-space:space fleet-desktop-mcp:mcp; do
+    makeWrapper ${pkgs.python3}/bin/python3 "$out/bin/''${pair%:*}" \
+      --add-flags "-Es $out/lib/''${pair#*:}.py" \
+      --prefix PATH : ${lib.makeBinPath tools} \
+      --set FLEET_OPENBOX_CONFIG ${pkgs.openbox}/etc/xdg:/etc/xdg \
+      --set FLEET_MAX_SPACES ${toString cfg.maxSpaces} \
+      --set FLEET_SPACE_MEMORY ${lib.escapeShellArg cfg.memoryPerSpace} \
+      --set FLEET_SPACE_SWAP ${lib.escapeShellArg cfg.swapPerSpace}
+  done
+''

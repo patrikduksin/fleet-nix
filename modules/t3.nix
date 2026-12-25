@@ -31,6 +31,17 @@ let
   ];
   funnelOn = p: "(.AllowFunnel // {}) | keys | any(endswith(\":${p}\"))";
 
+  # A switch can update the CLI while the server is still running the previous
+  # generation. A newer CLI may refuse to open the server's database.
+  liveT3 = pkgs.writeShellScriptBin "fleet-t3" ''
+    pid=$(${pkgs.systemd}/bin/systemctl --user show t3code.service -p MainPID --value)
+    exe=$(${pkgs.coreutils}/bin/readlink "/proc/$pid/exe" 2>/dev/null || true)
+    case "$exe" in
+      /nix/store/*-t3code-*/lib/t3code/t3) exec "$exe" "$@" ;;
+      *) exec ${pkgs.t3code}/bin/t3 "$@" ;;
+    esac
+  '';
+
   # Linked environments is a Labs setting in T3's own settings.json; T3 keeps
   # the rest of the file, so only this key is set, before each start.
   enableLinks = pkgs.writeShellScript "t3-enable-linked-environments" ''
@@ -43,7 +54,7 @@ let
   '';
 in
 {
-  environment.systemPackages = [ pkgs.t3code ];
+  environment.systemPackages = [ pkgs.t3code liveT3 ];
 
   systemd.user.services.t3code = {
     description = "T3 Code server";

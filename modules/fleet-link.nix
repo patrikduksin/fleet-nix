@@ -15,7 +15,7 @@
 let
   cfg = config.fleet;
   port = toString cfg.servePort;
-  t3 = "${pkgs.t3code}/bin/t3";
+  t3 = "/run/current-system/sw/bin/fleet-t3";
 
   linkFleet = pkgs.writeShellScript "t3-fleet-link" ''
     set -uo pipefail
@@ -43,7 +43,7 @@ let
       fi
       code=$(ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
         "${cfg.user}@$dns" \
-        '/run/current-system/sw/bin/t3 auth pairing create --ttl 5m --label "fleet link from ${config.networking.hostName}" --json' \
+        'cli=/run/current-system/sw/bin/fleet-t3; [ -x "$cli" ] || cli=/run/current-system/sw/bin/t3; "$cli" auth pairing create --ttl 5m --label "fleet link from ${config.networking.hostName}" --json' \
         | jq -r '.credential // empty')
       if [ -z "$code" ]; then
         echo "$dns: could not get a pairing code over SSH"

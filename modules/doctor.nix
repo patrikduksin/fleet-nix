@@ -1,0 +1,25 @@
+{ config, pkgs, ... }:
+let
+  cfg = config.fleet;
+  settings = pkgs.writeText "fleet-doctor.json" (
+    builtins.toJSON {
+      inherit (cfg)
+        tag
+        user
+        hub
+        servePort
+        storage
+        watchdog
+        ;
+      desktop = cfg.desktop.enable && cfg.desktop.agentSpaces;
+      mcp = cfg.desktop.enable && cfg.desktop.agentSpaces && cfg.desktop.desktopMcp;
+      instructions = cfg.agentInstructions.enable;
+    }
+  );
+  doctor = pkgs.writeShellScriptBin "fleet-doctor" ''
+    exec ${pkgs.python3}/bin/python3 -I ${../packages/ops/doctor.py} ${settings} "$@"
+  '';
+in
+{
+  environment.systemPackages = [ doctor ];
+}
