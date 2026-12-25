@@ -19,6 +19,127 @@ def run(*args, timeout=8):
     return result.stdout.strip()
 
 
+def sudo_check(process_status):
+    if re.search(r"^NoNewPrivs:\s+1$", process_status, re.MULTILINE):
+        desktop = re.fullmatch(
+            r"fleet-space-[0-9a-f]{12}", Path(os.getenv("RUNTIME_DIRECTORY", "")).name
+        )
+        return (
+            False,
+            "NoNewPrivileges blocks sudo here, check from the normal agent shell",
+            "WARN" if desktop else "FAIL",
+        )
+    # Never resolve a command to run as root through the caller's PATH.
+    # With a command, -k ignores cached credentials without clearing them.
+    try:
+        uid = sp.run(
+            [
+                "/run/wrappers/bin/sudo",
+                "-n",
+                "-k",
+                "--",
+                "/run/current-system/sw/bin/id",
+                "-u",
+            ],
+            stdin=sp.DEVNULL,
+            stdout=sp.PIPE,
+            stderr=sp.DEVNULL,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+    except sp.TimeoutExpired:
+        return False, "passwordless sudo timed out"
+    except OSError:
+        return False, "cannot execute the NixOS sudo wrapper"
+    except sp.CalledProcessError:
+        return False, "sudo -n -k id -u failed, check wheel membership and sudo rules"
+    if uid != b"0":
+        return False, "sudo did not return uid 0"
+    return True, "passwordless root"
+
+
+def settings(path):
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+    if not isinstance(data, dict):
+        raise TypeError("expected a settings object")
+    return data
+
+
+def mode(value, choices):
+    # Reports travel over SSH. Never echo arbitrary config values or parse errors.
+    return value if value in choices else "unknown"
+
+
+def codex_defaults(system, user):
+    config = settings(system) | settings(user)
+    sandbox = mode(
+        config.get("sandbox_mode", "default"),
+        ("default", "read-only", "workspace-write", "danger-full-access"),
+    )
+    policy = config.get("approval_policy", "default")
+    if isinstance(policy, dict) and isinstance(policy.get("granular"), dict):
+        policy = "granular"
+    approval = mode(
+        policy, ("default", "on-request", "on-failure", "never", "granular")
+    )
+    return sandbox == "danger-full-access" and approval == "never", (
+        f"sandbox={sandbox}, approval={approval}"
+    )
+
+
+def claude_defaults(user, managed):
+    permissions = {}
+    for path in (user, managed):
+        layer = settings(path).get("permissions", {})
+        if not isinstance(layer, dict):
+            raise TypeError("expected a permissions object")
+        permissions.update(layer)
+    default = mode(
+        permissions.get("defaultMode", "default"),
+        (
+            "default",
+            "manual",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "dontAsk",
+            "bypassPermissions",
+        ),
+    )
+    if permissions.get("disableBypassPermissionsMode") == "disable":
+        return False, f"mode={default}, bypass disabled"
+    return default == "bypassPermissions", f"mode={default}"
+
+
+def check_cli_defaults(add, home):
+    # T3 can override these file defaults for an individual thread.
+    def report(cli, check, *paths):
+        if not shutil.which(cli):
+            return
+        try:
+            ok, detail = check(*paths)
+        except (OSError, ValueError, TypeError):
+            ok, detail = False, "unreadable or invalid settings"
+        add(f"{cli.title()} CLI defaults", ok, detail, "WARN")
+
+    report(
+        "codex",
+        codex_defaults,
+        Path("/etc/codex/config.toml"),
+        Path(os.getenv("CODEX_HOME") or home / ".codex") / "config.toml",
+    )
+    report(
+        "claude",
+        claude_defaults,
+        Path(os.getenv("CLAUDE_CONFIG_DIR") or home / ".claude") / "settings.json",
+        Path("/etc/claude-code/managed-settings.json"),
+    )
+
+
 def check_host(cfg, tail):
     checks = []
 
@@ -40,11 +161,11 @@ def check_host(cfg, tail):
 
     home = Path.home()
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    add(
-        "account",
-        pwd.getpwuid(os.getuid()).pw_name == cfg["user"],
-        f"run as {cfg['user']}",
-    )
+    fleet_user = pwd.getpwuid(os.getuid()).pw_name == cfg["user"]
+    add("account", fleet_user, f"run as {cfg['user']}")
+    if fleet_user:
+        add("sudo", *sudo_check(read(Path("/proc/self/status"))))
+        check_cli_defaults(add, home)
     for name in (
         "fleet-update-switch.timer",
         "fleet-update-reboot.timer",

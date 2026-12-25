@@ -41,10 +41,16 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    import json
     import shlex
 
     def as_user(cmd):
         return "su - fleettest -c " + shlex.quote("export XDG_RUNTIME_DIR=/run/user/1000; " + cmd)
+
+    def doctor():
+        # Tailscale is deliberately offline in this VM, so other checks can fail.
+        report = json.loads(machine.succeed(as_user("fleet-doctor --json || test $? = 1")))
+        return {r["check"]: r for r in report["machine"]}
 
     machine.start()
     machine.wait_for_unit("multi-user.target")
@@ -61,10 +67,26 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemctl start fleet-network-watchdog.service")
     machine.succeed("test -r /run/fleet-network-watchdog/status.json")
     machine.succeed("cmp /etc/claude-code/CLAUDE.md /etc/fleet/AGENTS.md")
+    machine.succeed("grep -F 'passwordless sudo' /etc/fleet/AGENTS.md && grep -F 'passwordless sudo' /etc/codex/config.toml")
     machine.succeed(as_user("codex mcp get fleet_desktop --json | jq -e '.enabled'"))
     machine.succeed(as_user("jq -e '.mcpServers.fleet_desktop.command' ~/.claude.json"))
     machine.succeed(as_user("systemctl --user restart fleet-claude-mcp.service"))
-    machine.succeed(as_user("fleet-doctor --json | jq -e '.[].[] | select(.check == \"disk reserve\" and .status == \"OK\")'"))
+    checks = doctor()
+    assert checks["disk reserve"]["status"] == "OK", checks
+    assert checks["sudo"]["status"] == "OK", checks
+    assert checks["Codex CLI defaults"]["status"] == "WARN", checks
+    assert checks["Claude CLI defaults"]["status"] == "WARN", checks
+    # Temporarily require a password inside the disposable VM.
+    machine.succeed("echo 'fleettest ALL=(ALL) PASSWD: ALL' > /root/sudoers-test && chmod 0440 /root/sudoers-test")
+    machine.succeed("mount --bind /root/sudoers-test /etc/sudoers")
+    try:
+        machine.fail(as_user("sudo -n -k -- id -u"))
+        restricted = doctor()
+        assert restricted["sudo"]["status"] == "FAIL", restricted
+        assert restricted["disk reserve"]["status"] == "OK", restricted
+    finally:
+        machine.succeed("umount /etc/sudoers")
+    assert doctor()["sudo"]["status"] == "OK"
     data = "/home/fleettest/.t3/userdata"
     machine.succeed(f"test $(findmnt -no FSTYPE --target {data}) = tmpfs")
     machine.succeed(f"fallocate -l $(( $(df -B1 --output=avail {data} | tail -1) - 4194304 )) {data}/pressure")

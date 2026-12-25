@@ -101,6 +101,29 @@ def main():
                 != b"infinity"
             )
         assert a.call("screen_info").startswith(ids[0])
+        # A private terminal cannot elevate. The doctor should explain why,
+        # even though the same user can run sudo in a normal shell.
+        sp.run(
+            [
+                "fleet-space",
+                "run",
+                ids[0],
+                "sh",
+                "-c",
+                """
+                /run/wrappers/bin/sudo -n -k -- /run/current-system/sw/bin/id -u
+                echo "$?" > "$RUNTIME_DIRECTORY/sudo-status"
+                fleet-doctor --json > "$RUNTIME_DIRECTORY/report.tmp"
+                mv "$RUNTIME_DIRECTORY/report.tmp" "$RUNTIME_DIRECTORY/report"
+                """,
+            ],
+            check=True,
+        )
+        eventually(lambda: (dirs[0] / "report").exists())
+        assert (dirs[0] / "sudo-status").read_text().strip() == "1"
+        report = json.loads((dirs[0] / "report").read_text())
+        sudo = next(r for r in next(iter(report.values())) if r["check"] == "sudo")
+        assert sudo["status"] == "WARN" and "NoNewPrivileges" in sudo["detail"], sudo
         if os.getenv("FLEET_TEST_MAX_TWO"):
             with contextlib.closing(Client()) as extra:
                 assert extra.request("tools/call", name="screen_info")["isError"]

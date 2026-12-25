@@ -38,8 +38,13 @@ In a fresh Codex or Claude Code session, ask the agent to call `fleet_desktop`'s
 desktop call starts a 1440×900 Xvnc server with Openbox and a private D-Bus
 session. Shell-only work costs no desktop memory. Each session has a separate
 pointer, keyboard, X cookie and Chromium profile. Other apps can still share
-profile data. **All agents share one Unix account and its privileges.** A
+profile data. **All agents share one Unix account, files and network.** A
 private desktop prevents input collisions. Treat every agent as trusted.
+
+The normal agent shell has passwordless sudo. Use `sudo -n` for authorized
+admin work so a command cannot wait for a password. Private desktop apps,
+including their terminals, inherit `NoNewPrivileges`, which blocks elevation
+through sudo. Run administrative commands from the normal agent shell.
 
 From a terminal on the existing desktop, including XFCE over Moonlight, run
 
@@ -90,6 +95,20 @@ or restarts machines. Use `fleet-t3` for CLI operations against the running
 server between updates. It selects the server's binary while a newer nightly
 is waiting for the next reboot.
 
+- **sudo** runs `sudo -n -k -- id -u` with absolute NixOS paths and checks for
+  UID 0. This ignores cached credentials for just that command. A failure in a
+  normal shell is an error. Inside a private desktop the expected restriction
+  produces a warning and the probe is skipped.
+- **Codex CLI defaults** and **Claude CLI defaults** report the local settings
+  for installed clients. The checks read the system and user Codex config,
+  Claude user settings and the system `managed-settings.json`. They honor
+  `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Following
+  [T3OS](https://github.com/pingdotgg/t3os/blob/645097dae013c8c38349aa93dfb32b1096b6169b/bin/t3os-doctor#L436-L449),
+  the checks warn unless Codex explicitly selects `danger-full-access` with
+  `never` and Claude selects `bypassPermissions`. Unset defaults can produce
+  warnings even when a T3 thread has full access. Profiles, project settings,
+  managed policies and session flags can change actual behavior. These warnings
+  are advisory. The doctor never changes permissions or approval settings.
 - systemd requests a 30-second runtime watchdog and a two-minute reboot
   watchdog. The kernel restarts ten seconds after a panic. Verify the driver
   with `cat /sys/class/watchdog/watchdog0/{identity,state,timeout}`.
@@ -134,7 +153,8 @@ remove any separate T3 environment registration. Check for any custom
 definition first. Rebuild and start new agent sessions to pick up changes.
 
 Run `nix flake check` on x86-64 Linux with KVM for the unit tests and the
-NixOS VM integration test. The VM exercises the real CLIs, two desktops,
+NixOS VM integration test. The VM exercises the real CLIs, passwordless and
+password-required sudo, two desktops with elevation blocked,
 viewer access, browser isolation, hard client termination, disk pressure,
 watchdog activation and intentional Tailscale stops.
 

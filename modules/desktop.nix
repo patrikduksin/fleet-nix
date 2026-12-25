@@ -19,6 +19,9 @@ let
       tool use `nix shell nixpkgs#NAME -c COMMAND`. Put persistent dependencies in the
       host flake or the project, and shared behavior in fleet-nix. The update timers
       own the host lock. Every machine may pick up changes on main.
+    - The fleet user has passwordless sudo in the normal agent shell. Use
+      `sudo -n` for authorized admin work. If it fails, run `fleet-doctor`
+      in that shell before asking for a password. Agent approvals are separate.
     - T3 Code, Codex and Claude Code come from Nix. Avoid their self-installers,
       `t3 update` and `t3 service install`. Check `fleet-doctor` and
       `journalctl --user -u t3code` before restarting anything. Coordinate restarts.
@@ -37,8 +40,9 @@ let
       for your own desktop. Start GUI apps with `fleet-space run ID COMMAND [ARGS...]`.
       Keep the shared desktop and other sessions untouched. Use `fleet-space list`
       for viewing instructions. Let the user enter logins directly in their viewer.
-      Screens share the Unix account, files, network and privileges. Close your
-      screen after use. Chromium profiles on these screens are temporary.
+      Screens share the Unix account, files and network. Private desktop apps
+      and terminals block sudo through `NoNewPrivileges`. Close your screen
+      after use. Chromium profiles on these screens are temporary.
   ''
   + fleet.agentInstructions.extra;
 in

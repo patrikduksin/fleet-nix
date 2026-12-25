@@ -1,7 +1,9 @@
 import json
+import os
 import subprocess as sp
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import doctor
@@ -99,6 +101,107 @@ class TestNetwork(unittest.TestCase):
 
 
 class TestDoctor(unittest.TestCase):
+    def test_sudo_uses_no_password_cache_stdin_or_path_lookup(self):
+        with patch("doctor.sp.run") as run:
+            run.return_value.stdout = b"0\n"
+            self.assertTrue(doctor.sudo_check("NoNewPrivs:\t0")[0])
+            self.assertEqual(
+                run.call_args.args[0],
+                [
+                    "/run/wrappers/bin/sudo",
+                    "-n",
+                    "-k",
+                    "--",
+                    "/run/current-system/sw/bin/id",
+                    "-u",
+                ],
+            )
+            self.assertEqual(run.call_args.kwargs["stdin"], sp.DEVNULL)
+            run.return_value.stdout = b"1000\n"
+            self.assertFalse(doctor.sudo_check("")[0])
+            for error in (
+                FileNotFoundError(),
+                sp.TimeoutExpired("sudo", 5),
+                sp.CalledProcessError(1, "sudo"),
+            ):
+                run.side_effect = error
+                self.assertFalse(doctor.sudo_check("")[0])
+
+    def test_only_private_desktops_expect_no_new_privileges(self):
+        with (
+            patch.dict(os.environ, RUNTIME_DIRECTORY=""),
+            patch("doctor.sp.run") as run,
+        ):
+            status = "Name:\tpython\nNoNewPrivs:\t1\nSeccomp:\t0"
+            self.assertEqual(doctor.sudo_check(status)[2], "FAIL")
+            os.environ["RUNTIME_DIRECTORY"] = "/run/user/1000/fleet-space-123456abcdef"
+            self.assertEqual(doctor.sudo_check(status)[2], "WARN")
+            run.assert_not_called()
+
+    def test_codex_user_overrides_only_the_configured_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            system, user = Path(tmp) / "system.toml", Path(tmp) / "user.toml"
+            self.assertFalse(doctor.codex_defaults(system, user)[0])
+            system.write_text(
+                'sandbox_mode = "danger-full-access"\napproval_policy = "on-request"'
+            )
+            self.assertFalse(doctor.codex_defaults(system, user)[0])
+            user.write_text('approval_policy = "never"')
+            self.assertTrue(doctor.codex_defaults(system, user)[0])
+            user.write_text("[approval_policy.granular]\nrules = false")
+            self.assertIn("approval=granular", doctor.codex_defaults(system, user)[1])
+            user.write_text(
+                'approval_policy = "never"\nsandbox_mode = "workspace-write"'
+            )
+            self.assertFalse(doctor.codex_defaults(system, user)[0])
+
+    def test_claude_managed_settings_override_user_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user, managed = Path(tmp) / "user.json", Path(tmp) / "managed.json"
+            self.assertFalse(doctor.claude_defaults(user, managed)[0])
+            user.write_text('{"permissions":{"defaultMode":"bypassPermissions"}}')
+            self.assertTrue(doctor.claude_defaults(user, managed)[0])
+            managed.write_text('{"permissions":{"defaultMode":"plan"}}')
+            self.assertEqual(
+                doctor.claude_defaults(user, managed), (False, "mode=plan")
+            )
+            managed.write_text(
+                '{"permissions":{"disableBypassPermissionsMode":"disable"}}'
+            )
+            self.assertFalse(doctor.claude_defaults(user, managed)[0])
+
+    def test_invalid_cli_config_cannot_leak_into_reports_or_abort_other_checks(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, CODEX_HOME=tmp, CLAUDE_CONFIG_DIR=tmp),
+            patch("doctor.shutil.which", return_value="/bin/agent"),
+        ):
+            config = Path(tmp) / "config.toml"
+            settings = Path(tmp) / "settings.json"
+            rows = []
+            for expected, codex, claude in (
+                (
+                    "unknown",
+                    'approval_policy = "private-value"',
+                    '{"permissions":{"defaultMode":"private-value"}}',
+                ),
+                (
+                    "invalid",
+                    'approval_policy = "private-value',
+                    '{"permissions":["private-value"]}',
+                ),
+            ):
+                config.write_text(codex)
+                settings.write_text(claude)
+                rows.clear()
+                doctor.check_cli_defaults(lambda *row: rows.append(row), Path(tmp))
+                self.assertEqual(len(rows), 2)
+                for _, ok, detail, failure in rows:
+                    self.assertFalse(ok)
+                    self.assertEqual(failure, "WARN")
+                    self.assertNotIn("private-value", detail)
+                    self.assertIn(expected, detail)
+
     def test_skip_offline_or_invalid_remote(self):
         with patch("doctor.sp.run") as run:
             self.assertEqual(doctor.peer_report({"Online": False})[0]["status"], "WARN")
