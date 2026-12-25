@@ -23,12 +23,20 @@ tooling) and imports `fleet.nixosModules.default`.
   at `https://<host>.<tailnet>:8443`, with linked environments on.
 - **Updates** (`modules/updates.nix`): every input (nixpkgs, this repo,
   agents-nix: T3 Code, Claude Code, Codex) is updated and switched to every 2
-  hours, and updated with a reboot at 06:00 and 14:00 Santiago time. A push here
-  reaches every machine within 2 hours. A failed build changes nothing; a failed
-  reboot build reboots into the current generation.
-  Logs: `journalctl -u fleet-update-switch`, `journalctl -u fleet-update-reboot -b -1`.
-- **Agent desktops** give each session a temporary screen. See [Using private desktops](#using-private-desktops).
-- **Recovery and diagnostics** include a hardware watchdog where available,
+  hours. Updates are workload-aware by default (`fleet-update-apply` runs every
+  15 minutes): a new T3 Code build is picked up via a quick `t3code.service`
+  restart once no runs, workflows, private desktops or shutdown inhibitors are
+  active, and the machine only reboots when the kernel, initrd or kernel modules
+  actually changed and the host is idle.
+  Logs: `journalctl -u fleet-update-switch`, `journalctl -u fleet-update-reboot`, `journalctl -u fleet-update-apply`.
+- **Tools** (`modules/tools.nix`): shared agent CLI baseline (`git`, `gh`, `rg`,
+  `fd`, `jq`, `tmux`, `btop`, `pnpm`, `sqlite3`, `bc`, `hyperfine`, `just`,
+  `delta`, `lazygit`, `tokei`, `cloc`, `yt-dlp`, `perf`, `xdotool`, etc.).
+- **Agent desktops** give each session a temporary screen with DRI3 GPU render
+  node support when available, automatic `DISPLAY` inheritance, Codex MCP
+  auto-approval, and cleanup of shell-launched GUI processes on close. See [Using private desktops](#using-private-desktops).
+- **Recovery and power** (`modules/recovery.nix`): hardware watchdog,
+  `panic`/`panic_on_oops` reboot, performance CPU governor, masked sleep targets,
   local network recovery, a disk reserve and `fleet-doctor`.
 
 ## Using private desktops
@@ -171,6 +179,9 @@ fleet = {
     swapPerSpace = "1G";
   };
   watchdog = { hardware = true; network = true; };
+  power = { performanceGovernor = true; disableSleep = true; };
+  tools = { enable = true; };
+  updates = { workloadAware = true; applyAt = [ "*:00/15:00" ]; };
   storage = { protectT3 = true; reserveMiB = 4096; releaseBelowMiB = 2048; };
   agentInstructions = { enable = true; extra = ""; };
 };

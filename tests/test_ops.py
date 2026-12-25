@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess as sp
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import doctor
+import update_apply
 import watchdog
 from reserve import MIB, Reserve
 
@@ -219,6 +221,111 @@ class TestDoctor(unittest.TestCase):
             return_value=sp.CompletedProcess([], 1, json.dumps({"peer": rows})),
         ):
             self.assertEqual(doctor.peer_report(peer), rows)
+
+
+class TestUpdateApply(unittest.TestCase):
+    def test_decide_matrix(self):
+        self.assertEqual(update_apply.decide([], False, [], True)[0], "noop")
+        self.assertEqual(update_apply.decide([], True, [], True)[0], "restart-t3")
+        self.assertEqual(
+            update_apply.decide([], True, ["1 active T3 run"], True)[0],
+            "defer-t3-restart",
+        )
+        self.assertEqual(
+            update_apply.decide(["kernel"], True, [], True)[0], "reboot"
+        )
+        self.assertEqual(
+            update_apply.decide(["kernel"], True, ["1 active T3 run"], True)[0],
+            "defer-reboot",
+        )
+        self.assertEqual(
+            update_apply.decide(["kernel"], True, [], False)[0], "restart-t3"
+        )
+        self.assertEqual(
+            update_apply.decide(["kernel"], False, [], False)[0], "reboot-pending"
+        )
+
+    def test_reboot_changes_compares_realpaths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a, b = root / "gen-a", root / "gen-b"
+            booted, target = root / "booted", root / "target"
+            for d in (a, b, booted, target):
+                d.mkdir()
+            for name in update_apply.BOOT_COMPONENTS:
+                (a / name).write_text("v1")
+                (b / name).write_text("v2")
+                (booted / name).symlink_to(a / name)
+                (target / name).symlink_to(a / name)
+            self.assertEqual(update_apply.reboot_changes(booted, target), [])
+            (target / "kernel").unlink()
+            (target / "kernel").symlink_to(b / "kernel")
+            self.assertEqual(update_apply.reboot_changes(booted, target), ["kernel"])
+            self.assertEqual(
+                update_apply.reboot_changes(root / "missing", target), []
+            )
+
+    def test_sqlite_busy_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "statev2.sqlite"
+            self.assertEqual(update_apply.sqlite_busy_reasons(db), [])
+            conn = sqlite3.connect(db)
+            conn.execute(
+                "CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, status TEXT)"
+            )
+            conn.execute("CREATE TABLE workflow_runs (run_id TEXT, status TEXT)")
+            conn.execute(
+                "INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 'completed')"
+            )
+            conn.execute("INSERT INTO workflow_runs VALUES ('w1', 'completed')")
+            conn.commit()
+            self.assertEqual(update_apply.sqlite_busy_reasons(db), [])
+            conn.execute(
+                "INSERT INTO orchestration_v2_projection_runs VALUES ('r2', 'running')"
+            )
+            conn.execute("INSERT INTO workflow_runs VALUES ('w2', 'running')")
+            conn.commit()
+            conn.close()
+            self.assertEqual(
+                update_apply.sqlite_busy_reasons(db),
+                ["1 active T3 run", "1 running T3 workflow"],
+            )
+
+    def test_desktop_busy_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = Path(tmp)
+            self.assertEqual(update_apply.desktop_busy_reasons(rt), [])
+            space = rt / "fleet-space-abcdef123456"
+            space.mkdir()
+            (space / "display").write_text(":101\n")
+            self.assertEqual(
+                update_apply.desktop_busy_reasons(rt), ["1 active private desktop"]
+            )
+
+    def test_inhibitor_reasons_filters_relevant_blocks(self):
+        payload = {
+            "type": "a(ssssuu)",
+            "data": [
+                [
+                    ["sleep", "UPower", "Pause", "delay", 0, 10],
+                    ["handle-power-key", "xfce4-power-manager", "UI", "block", 1000, 20],
+                    ["sleep", "T3 Code", "Agents are working", "block", 1000, 30],
+                    ["shutdown", "backup", "Running backup", "block", 0, 40],
+                ]
+            ],
+        }
+        with patch(
+            "update_apply.sp.run",
+            return_value=sp.CompletedProcess([], 0, json.dumps(payload), ""),
+        ):
+            reasons = update_apply.inhibitor_reasons()
+        self.assertEqual(
+            reasons,
+            [
+                "inhibitor: T3 Code (Agents are working)",
+                "inhibitor: backup (Running backup)",
+            ],
+        )
 
 
 if __name__ == "__main__":

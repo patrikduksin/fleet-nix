@@ -10,6 +10,7 @@ import re
 import secrets
 import select
 import shutil
+import signal
 import socket
 import subprocess as sp
 import sys
@@ -17,6 +18,14 @@ import time
 from pathlib import Path
 
 PREFIX = "fleet-space-"
+PROTECTED_COMMS = frozenset(
+    {"claude", "codex", "agy", "t3", "sshd", "systemd", "fleet-desktop-mcp", "fleet-space"}
+)
+SESSION_ENV_VARS = {
+    "claude": "CLAUDE_CODE_SESSION_ID",
+    "codex": "CODEX_THREAD_ID",
+    "t3": "T3CODE_THREAD_ID",
+}
 
 
 def runtime():
@@ -105,10 +114,146 @@ def viewer(path):
             yield
 
 
+def render_node():
+    for path in sorted(Path("/dev/dri").glob("renderD*")):
+        if os.access(path, os.R_OK | os.W_OK):
+            return str(path)
+    return None
+
+
+def proc_stat(pid):
+    with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        fields = f.read().rsplit(")", 1)[1].split()
+    return int(fields[1]), fields[19]
+
+
+def ancestors(pid):
+    seen = {pid}
+    current = pid
+    while current > 1:
+        try:
+            parent, _ = proc_stat(current)
+        except (OSError, ValueError, IndexError):
+            break
+        if parent <= 1 or parent in seen:
+            break
+        seen.add(parent)
+        current = parent
+    return seen
+
+
+def session_marker(home):
+    try:
+        raw = (home / "agent").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    provider, sep, value = raw.partition(":")
+    if sep and value and provider in SESSION_ENV_VARS:
+        return f"{SESSION_ENV_VARS[provider]}={value}".encode()
+    return None
+
+
+def external_display_procs(display, home):
+    """UID-owned processes outside this space's cgroup targeting its DISPLAY or space ID."""
+    uid = os.getuid()
+    key = home.name.removeprefix(PREFIX)
+    cgroup_tag = f"/{home.name}.service"
+    want = {
+        f"DISPLAY={display}".encode(),
+        f"DISPLAY={display}.0".encode(),
+        f"FLEET_SPACE_ID={key}".encode(),
+    }
+    mark = {f"FLEET_SPACE_ID={key}".encode()}
+    if marker := session_marker(home):
+        mark.add(marker)
+    skip = ancestors(os.getpid())
+    envs = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid in skip:
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != uid:
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                envs[pid] = set(f.read().split(b"\0"))
+        except OSError:
+            continue
+    found = {}
+    for pid, env in envs.items():
+        if want.isdisjoint(env):
+            continue
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="utf-8", errors="replace") as f:
+                if cgroup_tag in f.read():
+                    continue
+            with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as f:
+                if f.read().strip() in PROTECTED_COMMS:
+                    continue
+            parent, found[pid] = proc_stat(pid)
+            while parent not in skip and not mark.isdisjoint(envs.get(parent, ())):
+                with open(f"/proc/{parent}/comm", encoding="utf-8", errors="replace") as f:
+                    if f.read().strip() in PROTECTED_COMMS:
+                        break
+                with open(f"/proc/{parent}/cgroup", encoding="utf-8", errors="replace") as f:
+                    if cgroup_tag in f.read():
+                        break
+                grand, found[parent] = proc_stat(parent)
+                if grand == parent:
+                    break
+                parent = grand
+        except (OSError, ValueError, IndexError):
+            continue
+    return found
+
+
+def signal_if_same(pid, started, sig):
+    try:
+        fd = os.pidfd_open(pid)
+    except OSError:
+        return
+    try:
+        _, current = proc_stat(pid)
+        if current == started:
+            signal.pidfd_send_signal(fd, sig)
+    except (OSError, ValueError, IndexError):
+        pass
+    finally:
+        os.close(fd)
+
+
+def sweep_display(display, home):
+    """Stop shell-started apps targeting this display before Xvnc exits or the number is reused."""
+    deadline = time.monotonic() + 2.5
+    seen = {}
+    while procs := external_display_procs(display, home):
+        fresh = {pid: started for pid, started in procs.items() if seen.get(pid) != started}
+        if fresh:
+            for pid, started in fresh.items():
+                signal_if_same(pid, started, signal.SIGTERM)
+            seen.update(fresh)
+        if time.monotonic() > deadline:
+            for _ in range(2):
+                for pid, started in external_display_procs(display, home).items():
+                    signal_if_same(pid, started, signal.SIGKILL)
+                time.sleep(0.1)
+            return
+        time.sleep(0.1)
+
+
 def worker():
     os.umask(0o077)
     home = Path(os.environ["RUNTIME_DIRECTORY"])
     display, lock = allocate()
+    stop = False
+
+    def handle_stop(_signum, _frame):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, handle_stop)
     auth = home / "Xauthority"
     auth.touch(mode=0o600)
     os.environ.update(
@@ -145,6 +290,7 @@ def worker():
         check=True,
         stdout=sys.stderr,
     )
+    gpu = render_node()
     server = start(
         [
             "Xvnc",
@@ -167,6 +313,7 @@ def worker():
             "-AlwaysShared",
             "-desktop",
             home.name,
+            *(["-rendernode", gpu] if gpu else []),
         ]
     )
     wait_for(
@@ -198,13 +345,23 @@ def worker():
         listener.listen()
         (home / "display").write_text(display + "\n")
         print(display, flush=True)
-        while server.poll() is None and wm.poll() is None:
-            ready, _, _ = select.select([sys.stdin, listener], [], [], 1)
-            if sys.stdin in ready:  # EOF, including when a client gets SIGKILL
-                break
-            if listener in ready:
-                with listener.accept()[0] as conn:
-                    launch(conn)
+        try:
+            while not stop and server.poll() is None and wm.poll() is None:
+                try:
+                    ready, _, _ = select.select([sys.stdin, listener], [], [], 1)
+                except InterruptedError:
+                    continue
+                if sys.stdin in ready:  # EOF, including when a client gets SIGKILL
+                    break
+                if listener in ready:
+                    with listener.accept()[0] as conn:
+                        launch(conn)
+        finally:
+            # Remove the display marker so new agent commands stop attaching,
+            # then sweep external shell-launched GUI apps while lock is still held.
+            with contextlib.suppress(OSError):
+                (home / "display").unlink()
+            sweep_display(display, home)
 
 
 class Space:
@@ -234,7 +391,7 @@ class Space:
             "-p",
             "KillMode=control-group",
             "-p",
-            "TimeoutStopSec=5",
+            "TimeoutStopSec=10",
             "-p",
             "NoNewPrivileges=yes",
             "-p",
@@ -277,9 +434,9 @@ class Space:
     def close(self):
         self.process.stdin.close()
         try:
-            self.process.wait(timeout=8)
+            self.process.wait(timeout=12)
         except sp.TimeoutExpired:
-            sp.run(["systemctl", "--user", "stop", self.unit], check=False, timeout=10)
+            sp.run(["systemctl", "--user", "stop", self.unit], check=False, timeout=15)
             self.process.wait(timeout=5)
         self.process.stdout.close()
 

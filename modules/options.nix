@@ -71,10 +71,24 @@ in
         default = "/etc/nixos";
         description = "The machine's flake, updated and rebuilt in place.";
       };
+      workloadAware = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Only reboot when the kernel, initrd or kernel modules actually changed,
+          and defer T3 Code restarts and reboots while agent runs, workflows or
+          private desktops are active.
+        '';
+      };
+      applyAt = mkOption {
+        type = types.listOf types.str;
+        default = [ "*:00/15:00" ];
+        description = "When to apply deferred T3 Code restarts or staged kernel reboots while idle.";
+      };
       rebootAt = mkOption {
         type = types.listOf types.str;
         default = [ "*-*-* 06,14:00:00 America/Santiago" ];
-        description = "When to update every input, build the next boot and reboot.";
+        description = "When to update every input and apply pending kernel reboots (when idle if workloadAware).";
       };
       switchAt = mkOption {
         type = types.listOf types.str;

@@ -1,8 +1,24 @@
 { pkgs, cfg }:
 let
   inherit (pkgs) lib;
-  tools = with pkgs; [
-    tigervnc
+  # Enable DRI3 so Xvnc accepts -rendernode for hardware-accelerated rendering
+  # when a DRM render node (/dev/dri/renderD*) is available.
+  tigervncDri3 = pkgs.tigervnc.overrideAttrs (old:
+    let
+      postBuild = builtins.replaceStrings [ "--disable-dri3" ] [ "--enable-dri3" ] old.postBuild;
+    in
+    assert lib.assertMsg (postBuild != old.postBuild) "tigervnc postBuild no longer contains --disable-dri3";
+    {
+      inherit postBuild;
+      buildInputs = old.buildInputs ++ [
+        pkgs.libdrm
+        pkgs.mesa
+        pkgs.libepoxy
+        pkgs.libgbm
+      ];
+    }
+  );
+  tools = [ tigervncDri3 ] ++ (with pkgs; [
     openbox
     xauth
     xdotool
@@ -13,7 +29,7 @@ let
     systemd
     chromium
     xterm
-  ];
+  ]);
 in
 pkgs.runCommand "fleet-desktop" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
   mkdir -p "$out/bin" "$out/lib"

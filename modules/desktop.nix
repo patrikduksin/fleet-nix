@@ -122,7 +122,12 @@ in
       # System defaults keep user files and per-project overrides intact.
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "fleet-codex.toml" (
         lib.optionalAttrs fleet.agentInstructions.enable { developer_instructions = instructions; }
-        // lib.optionalAttrs mcp { mcp_servers.fleet_desktop.command = command; }
+        // lib.optionalAttrs mcp {
+          mcp_servers.fleet_desktop = {
+            command = command;
+            default_tools_approval_mode = "approve";
+          };
+        }
         // lib.optionalAttrs autoDisplay {
           # A captured shell environment can overwrite DISPLAY after BASH_ENV.
           features.shell_snapshot = false;

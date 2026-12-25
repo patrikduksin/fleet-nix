@@ -10,7 +10,9 @@ let
         servePort
         storage
         watchdog
+        power
         ;
+      workloadAware = cfg.updates.workloadAware;
       desktop = cfg.desktop.enable && cfg.desktop.agentSpaces;
       mcp = cfg.desktop.enable && cfg.desktop.agentSpaces && cfg.desktop.desktopMcp;
       instructions = cfg.agentInstructions.enable;

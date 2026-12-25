@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import subprocess as sp
+import sys
 import tempfile
 from pathlib import Path
 
@@ -83,6 +84,10 @@ def codex(work, env):
         config = rpc("config/read")["config"]
         assert config["features"]["shell_snapshot"] is False
         assert config["shell_environment_policy"]["set"]["BASH_ENV"] == HOOK
+        assert (
+            config["mcp_servers"]["fleet_desktop"]["default_tools_approval_mode"]
+            == "approve"
+        )
         a, b = [
             rpc("thread/start", ephemeral=True, cwd=str(work))["thread"]["id"]
             for _ in range(2)
@@ -244,8 +249,29 @@ def other_shells(work, env):
         assert shell(dict(claude, CLAUDE_CODE_SESSION_ID="unrelated")) == blank
         nested = dict(claude, **first, FLEET_AGENT="codex", CODEX_THREAD_ID="inner")
         assert shell(nested) == blank
+        # A detached app started from the agent's Bash shell (outside the
+        # space cgroup) must be swept when the private desktop closes.
+        stray_pid = int(
+            sp.check_output(
+                [
+                    "bash",
+                    "-c",
+                    f"{shlex.quote(sys.executable)} -c "
+                    '"import os, subprocess; '
+                    "assert os.environ.get('DISPLAY'); "
+                    "p = subprocess.Popen(['sleep', '300'], start_new_session=True, "
+                    'stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); '
+                    'print(p.pid)"',
+                ],
+                env=claude,
+                cwd=work,
+                text=True,
+            ).strip()
+        )
+        assert Path(f"/proc/{stray_pid}").exists()
         a.proc.kill()
         eventually(lambda: not Path(first["XAUTHORITY"]).parent.exists())
+        eventually(lambda: not Path(f"/proc/{stray_pid}").exists())
         assert shell(dict(claude, **first)) == blank
         # A second server claiming the same thread makes the mapping ambiguous.
         # It may also re-use the killed server's X display number.

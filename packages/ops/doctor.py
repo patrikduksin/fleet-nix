@@ -169,6 +169,7 @@ def check_host(cfg, tail):
     for name in (
         "fleet-update-switch.timer",
         "fleet-update-reboot.timer",
+        *(("fleet-update-apply.timer",) if cfg.get("workloadAware") else ()),
         "tailscaled.service",
     ):
         service(name)
@@ -211,7 +212,50 @@ def check_host(cfg, tail):
         state = read(hw / "state")
         add("watchdog", state == "active", f"{read(hw / 'identity')} ({state})", "WARN")
         panic = read(Path("/proc/sys/kernel/panic"))
-        add("panic recovery", panic not in ("0", "missing"), f"{panic} seconds")
+        oops = read(Path("/proc/sys/kernel/panic_on_oops"))
+        add(
+            "panic recovery",
+            panic not in ("0", "missing") and oops == "1",
+            f"{panic}s, panic_on_oops={oops}",
+        )
+    power = cfg.get("power") or {}
+    if power.get("performanceGovernor"):
+        govs = sorted(
+            {
+                read(p)
+                for p in Path("/sys/devices/system/cpu").glob(
+                    "cpu*/cpufreq/scaling_governor"
+                )
+            }
+        )
+        if govs:
+            add(
+                "CPU governor",
+                govs == ["performance"],
+                ", ".join(govs),
+                "WARN",
+            )
+    if power.get("disableSleep"):
+        targets = (
+            "sleep.target",
+            "suspend.target",
+            "hibernate.target",
+            "hybrid-sleep.target",
+        )
+        states = sp.run(
+            ["systemctl", "is-enabled", *targets],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.splitlines()
+        unmasked = [t for t, s in zip(targets, states) if s != "masked"]
+        add(
+            "sleep targets",
+            len(states) == len(targets) and not unmasked,
+            "masked" if not unmasked and states else "not masked: " + ", ".join(unmasked),
+            "WARN",
+        )
     if cfg["watchdog"]["network"]:
         service("fleet-network-watchdog.timer")
         result = run(
@@ -253,12 +297,13 @@ def check_host(cfg, tail):
         command = "/run/current-system/sw/bin/fleet-desktop-mcp"
         try:
             codex = tomllib.loads(Path("/etc/codex/config.toml").read_text())
+            desktop_cfg = codex.get("mcp_servers", {}).get("fleet_desktop", {})
             add(
                 "Codex MCP",
-                codex.get("mcp_servers", {}).get("fleet_desktop", {}).get("command")
-                == command
+                desktop_cfg.get("command") == command
+                and desktop_cfg.get("default_tools_approval_mode") == "approve"
                 and os.access(command, os.X_OK),
-                "fleet_desktop",
+                "fleet_desktop (auto-approve)",
             )
         except (ValueError, OSError):
             add("Codex MCP", False, "missing or invalid system defaults")

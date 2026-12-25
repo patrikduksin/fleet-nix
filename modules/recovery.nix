@@ -15,12 +15,24 @@ in
       hardware = mkOption {
         type = types.bool;
         default = true;
-        description = "Use an available systemd hardware watchdog and reboot after a kernel panic.";
+        description = "Use an available systemd hardware watchdog and reboot after a kernel panic or oops.";
       };
       network = mkOption {
         type = types.bool;
         default = true;
         description = "Recover a wedged tailscaled or a lost networkd default route.";
+      };
+    };
+    power = {
+      performanceGovernor = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Use the performance CPU frequency governor on bare metal.";
+      };
+      disableSleep = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Prevent suspend, hibernation and lid/power-key sleep for unattended operation.";
       };
     };
     storage = {
@@ -48,7 +60,39 @@ in
         RuntimeWatchdogSec = lib.mkDefault "30s";
         RebootWatchdogSec = lib.mkDefault "2min";
       };
-      boot.kernel.sysctl."kernel.panic" = lib.mkDefault 10;
+      boot.kernel.sysctl = {
+        "kernel.panic" = lib.mkDefault 10;
+        "kernel.panic_on_oops" = lib.mkDefault 1;
+      };
+    })
+
+    (lib.mkIf cfg.power.performanceGovernor {
+      powerManagement.cpuFreqGovernor = lib.mkDefault "performance";
+    })
+
+    (lib.mkIf cfg.power.disableSleep {
+      systemd.targets = {
+        sleep.enable = lib.mkDefault false;
+        suspend.enable = lib.mkDefault false;
+        hibernate.enable = lib.mkDefault false;
+        hybrid-sleep.enable = lib.mkDefault false;
+        suspend-then-hibernate.enable = lib.mkDefault false;
+      };
+      systemd.sleep.settings.Sleep = {
+        AllowSuspend = lib.mkDefault "no";
+        AllowHibernation = lib.mkDefault "no";
+        AllowHybridSleep = lib.mkDefault "no";
+        AllowSuspendThenHibernate = lib.mkDefault "no";
+      };
+      services.logind.settings.Login = {
+        HandleLidSwitch = lib.mkDefault "ignore";
+        HandleLidSwitchExternalPower = lib.mkDefault "ignore";
+        HandleLidSwitchDocked = lib.mkDefault "ignore";
+        HandleSuspendKey = lib.mkDefault "ignore";
+        HandleHibernateKey = lib.mkDefault "ignore";
+        HandlePowerKey = lib.mkDefault "ignore";
+        IdleAction = lib.mkDefault "ignore";
+      };
     })
 
     (lib.mkIf cfg.watchdog.network {

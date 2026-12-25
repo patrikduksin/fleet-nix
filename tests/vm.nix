@@ -33,6 +33,7 @@ pkgs.testers.runNixOSTest {
     systemd.services.t3-tailscale-serve.wantedBy = lib.mkForce [ ];
     systemd.services.fleet-update-switch.startAt = lib.mkForce [ ];
     systemd.services.fleet-update-reboot.startAt = lib.mkForce [ ];
+    systemd.services.fleet-update-apply.startAt = lib.mkForce [ ];
     environment.systemPackages = [
       pkgs.jq
       pkgs.xdpyinfo
@@ -59,6 +60,13 @@ pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds(as_user("grep -x armed $XDG_RUNTIME_DIR/fleet-t3-reserve/state"), timeout=60)
     machine.succeed(as_user("fleet-t3 --version"))
     machine.succeed("grep -x 10 /proc/sys/kernel/panic")
+    machine.succeed("grep -x 1 /proc/sys/kernel/panic_on_oops")
+    for target in ("sleep", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate"):
+        machine.succeed(f"test \"$(systemctl is-enabled {target}.target)\" = masked")
+    for tool in ("pnpm", "sqlite3", "bc", "hyperfine", "just", "delta", "lazygit", "tokei", "cloc", "yt-dlp", "perf", "xdotool"):
+        machine.succeed(as_user(f"command -v {tool}"))
+    apply_report = json.loads(machine.succeed("fleet-update-apply --dry-run --json"))
+    assert apply_report["action"] == "noop", apply_report
     machine.wait_until_succeeds("grep -x active /sys/class/watchdog/watchdog0/state", timeout=45)
     machine.succeed("systemctl stop tailscaled.service")
     machine.succeed("for n in 1 2 3 4; do systemctl start fleet-network-watchdog.service; done")
@@ -74,6 +82,9 @@ pkgs.testers.runNixOSTest {
     checks = doctor()
     assert checks["disk reserve"]["status"] == "OK", checks
     assert checks["sudo"]["status"] == "OK", checks
+    assert checks["panic recovery"]["status"] == "OK", checks
+    assert checks["sleep targets"]["status"] == "OK", checks
+    assert checks["Codex MCP"]["status"] == "OK", checks
     assert checks["Codex CLI defaults"]["status"] == "WARN", checks
     assert checks["Claude CLI defaults"]["status"] == "WARN", checks
     # Temporarily require a password inside the disposable VM.

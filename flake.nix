@@ -31,6 +31,7 @@
       imports = [
         ./modules/options.nix
         ./modules/base.nix
+        ./modules/tools.nix
         ./modules/updates.nix
         ./modules/t3.nix
         ./modules/fleet-link.nix
