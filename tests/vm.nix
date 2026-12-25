@@ -34,7 +34,6 @@ pkgs.testers.runNixOSTest {
     systemd.services.fleet-update-switch.startAt = lib.mkForce [ ];
     systemd.services.fleet-update-reboot.startAt = lib.mkForce [ ];
     environment.systemPackages = [
-      pkgs.python3
       pkgs.jq
       pkgs.xdpyinfo
     ];
@@ -73,7 +72,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f"test $(df -B1 --output=avail {data} | tail -1) -gt 16777216")
     machine.succeed(f"rm {data}/pressure")
     machine.wait_until_succeeds("grep -x armed /run/user/1000/fleet-t3-reserve/state", timeout=20)
-    machine.succeed(as_user("FLEET_TEST_MAX_TWO=1 timeout 150 python3 ${./desktop.py}"))
+    machine.succeed(as_user("FLEET_TEST_MAX_TWO=1 timeout 150 ${pkgs.python3}/bin/python3 ${./desktop.py}"))
     machine.succeed(as_user("test -z \"$(fleet-space list)\""))
     machine.succeed(as_user("systemctl --user stop fleet-t3-reserve && test ! -e $XDG_RUNTIME_DIR/fleet-t3-reserve"))
   '';
