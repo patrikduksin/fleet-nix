@@ -7,6 +7,12 @@
 let
   inherit (lib) mkOption types;
   cfg = config.fleet.phone;
+  supported = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+  inherit (config.virtualisation) docker podman;
+  android = builtins.elem "android" cfg.platforms;
+  ios = builtins.elem "ios" cfg.platforms;
+  # Yield to explicit host settings, including a host's own mkDefault.
+  prerequisite = lib.mkOverride 1400;
   size = types.strMatching "[1-9][0-9]*[MGT]";
   memory =
     default: description:
@@ -24,7 +30,26 @@ let
 in
 {
   options.fleet.phone = {
-    enable = lib.mkEnableOption "private agent phones";
+    enable = mkOption {
+      type = types.bool;
+      default = supported;
+      defaultText = lib.literalExpression ''pkgs.stdenv.hostPlatform.system == "x86_64-linux"'';
+      description = "Provide on-demand private phone sessions on x86_64 Linux.";
+    };
+    platforms = mkOption {
+      type = types.listOf (
+        types.enum [
+          "android"
+          "ios"
+        ]
+      );
+      readOnly = true;
+      default = lib.optionals cfg.enable (
+        lib.optional (cfg.android.enable && docker.enable) "android"
+        ++ lib.optional (cfg.ios.enable && config.programs.nix-ld.enable) "ios"
+      );
+      description = "Backends available after applying the host's Docker and nix-ld settings.";
+    };
     mcp = mkOption {
       type = types.bool;
       default = true;
@@ -36,7 +61,11 @@ in
       description = "Release a phone after this many seconds without a request.";
     };
     ios = {
-      enable = lib.mkEnableOption "local x86Sim phones";
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Offer x86Sim on hosts that allow nix-ld. Prepare the runtime separately.";
+      };
       model = mkOption {
         type = types.str;
         default = "iPhone 17 Pro";
@@ -58,7 +87,13 @@ in
       minFree = memory "8G" "Minimum available host RAM before x86Sim boots another device.";
     };
     android = {
-      enable = lib.mkEnableOption "local apksim containers";
+      enable = mkOption {
+        type = types.bool;
+        default =
+          !docker.rootless.enable && !(podman.enable && (podman.dockerCompat || podman.dockerSocket.enable));
+        defaultText = lib.literalMD "Enabled unless rootless Docker or Podman's Docker compatibility is configured.";
+        description = "Offer apksim, defaulting to local Docker with privileged access for the fleet user.";
+      };
       maxSessions = count 4 128;
       memory = memory "2G" "Docker memory limit per Android app.";
       cpus = mkOption {
@@ -74,33 +109,44 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
-        message = "fleet.phone requires x86_64-linux.";
-      }
-      {
-        assertion = cfg.ios.enable || cfg.android.enable;
-        message = "Enable fleet.phone.ios or fleet.phone.android.";
-      }
-      {
-        assertion = !cfg.android.enable || config.virtualisation.docker.enable;
-        message = "fleet.phone.android requires the local Docker service.";
-      }
-    ];
-    environment.systemPackages = [ (import ../packages/phone { inherit cfg pkgs; }) ];
-    programs.nix-ld.enable = lib.mkIf cfg.ios.enable true;
-    # Darling binds its own tree on /opt in an unprivileged mount namespace.
-    systemd.tmpfiles.rules = lib.optional cfg.ios.enable "d /opt - - - -";
-    fleet.agentInstructions.extra = lib.mkAfter ''
-      - This host supports local phone sessions. Use ${
-        if cfg.mcp then "fleet_phone" else "fleet-phone hold"
-      }. ${lib.optionalString cfg.ios.enable "Use local iOS .app or .ipa builds with x86Sim."}
-      ${lib.optionalString cfg.android.enable "Use local APKs with x86_64 libraries or no native code with apksim."}
-      Use only your own device IDs. Inspect snapshot and screenshot before acting.
-      Use `fleet-phone list` and `fleet-phone view ID` to watch. Let the user
-      enter logins with --control. Close devices when done. Use trusted builds.
-    '';
-  };
+  config = lib.mkMerge [
+    (lib.mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = supported;
+          message = "fleet.phone requires x86_64-linux.";
+        }
+      ];
+      virtualisation.docker.enable = lib.mkIf cfg.android.enable (prerequisite true);
+      programs.nix-ld.enable = lib.mkIf cfg.ios.enable (prerequisite true);
+    })
+    (lib.mkIf (cfg.platforms != [ ]) {
+      environment.systemPackages = [ (import ../packages/phone { inherit cfg pkgs; }) ];
+      users.users.${config.fleet.user}.extraGroups =
+        lib.optional android "docker" ++ lib.optional ios "render";
+      hardware.graphics.enable = lib.mkIf ios (prerequisite true);
+      # Darling binds its own tree on /opt in an unprivileged mount namespace.
+      systemd.tmpfiles.rules = lib.optional ios "d /opt - - - -";
+      fleet.agentInstructions.extra = lib.mkAfter (
+        lib.concatStringsSep "\n  " (
+          [ "- For local mobile app testing use ${if cfg.mcp then "fleet_phone" else "fleet-phone hold"}." ]
+          ++ lib.optional android "Use ${
+            if cfg.mcp then "open_android" else "fleet-phone hold android"
+          } with an absolute APK path. apksim needs x86_64 libraries or no native code."
+          ++ lib.optionals ios [
+            "Use ${
+              if cfg.mcp then "open_ios" else "fleet-phone hold ios"
+            } with a local .app or .ipa, then launch the bundle ID."
+            "x86Sim requires one-time `fleet-phone prepare ios` on an authorized host."
+          ]
+          ++ [
+            "Use trusted builds and your own device IDs. Inspect snapshot and screenshot"
+            "before acting. Record with start then stop. Use `fleet-phone view ID` to"
+            "watch and --control for the user to enter logins. Close devices when done."
+          ]
+        )
+        + "\n"
+      );
+    })
+  ];
 }

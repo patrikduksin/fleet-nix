@@ -76,8 +76,20 @@ pkgs.testers.runNixOSTest {
     machine.succeed("test -r /run/fleet-network-watchdog/status.json")
     machine.succeed("cmp /etc/claude-code/CLAUDE.md /etc/fleet/AGENTS.md")
     machine.succeed("grep -F 'passwordless sudo' /etc/fleet/AGENTS.md && grep -F 'passwordless sudo' /etc/codex/config.toml")
-    machine.fail("command -v fleet-phone")
-    machine.fail("grep -q fleet_phone /etc/codex/config.toml")
+    # The default template advertises both phones without creating a device,
+    # contacting a registry or fetching an Apple runtime.
+    machine.succeed("grep -F 'open_android' /etc/fleet/AGENTS.md && grep -F 'open_ios' /etc/codex/config.toml")
+    machine.succeed(as_user("command -v fleet-phone-mcp && id -nG | grep -w docker && id -nG | grep -w render"))
+    machine.succeed(as_user("systemd-run --user --pipe --wait --collect -p NoNewPrivileges=yes -- docker info >/dev/null"))
+    machine.succeed(as_user("codex mcp get fleet_phone --json | jq -e '.enabled'"))
+    machine.succeed(as_user("jq -e '.mcpServers.fleet_phone.command == \"/run/current-system/sw/bin/fleet-phone-mcp\"' ~/.claude.json"))
+    probe = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    tools = json.loads(machine.succeed(as_user("echo " + shlex.quote(probe) + " | fleet-phone-mcp")))
+    names = {t["name"] for t in tools["result"]["tools"]}
+    assert {"open_android", "open_ios", "record", "screenshot", "close"} <= names, names
+    machine.succeed(as_user("fleet-phone list --json | jq -e 'length == 0'"))
+    machine.succeed(as_user("test -z \"$(docker image ls -q)\""))
+    machine.succeed(as_user("test ! -e ~/.local/share/fleet-phone/ios"))
     machine.succeed(as_user("codex mcp get fleet_desktop --json | jq -e '.enabled'"))
     machine.succeed(as_user("jq -e '.mcpServers.fleet_desktop.command' ~/.claude.json"))
     machine.succeed(as_user("systemctl --user restart fleet-claude-mcp.service"))
@@ -87,6 +99,9 @@ pkgs.testers.runNixOSTest {
     assert checks["panic recovery"]["status"] == "OK", checks
     assert checks["sleep targets"]["status"] == "OK", checks
     assert checks["Codex MCP"]["status"] == "OK", checks
+    assert checks["Codex MCP phone"]["status"] == "OK", checks
+    assert checks["Claude MCP phone"]["status"] == "OK", checks
+    assert checks["phones"]["status"] == "WARN", checks
     assert checks["Codex CLI defaults"]["status"] == "WARN", checks
     assert checks["Claude CLI defaults"]["status"] == "WARN", checks
     # Temporarily require a password inside the disposable VM.

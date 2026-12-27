@@ -1,10 +1,15 @@
 # Agent phones
 
-An opt-in module for x86_64 Linux. Each `open_android` starts one [apksim 0.107.0](https://github.com/aglose/apksim/releases/tag/v0.107.0) container.
+Enabled by default on x86_64 Linux. Each `open_android` starts one [apksim 0.107.0](https://github.com/aglose/apksim/releases/tag/v0.107.0) container.
 Each `open_ios` leases an iPhone from a local [x86Sim 0.21.0](https://github.com/x86sim/x86sim/releases/tag/v0.21.0) pool.
 Neither depends on a desktop session. Discovery, listing and starting an MCP server allocate no phones.
 
 ## Host configuration
+
+On a standard fleet host the following values are already set. Override the
+limits you need or set `fleet.phone.enable = false;` to disable both backends.
+The native CLIs get the phone instructions and tool registration on activation.
+Start a fresh session to pick them up.
 
 ```nix
 {
@@ -23,16 +28,23 @@ Neither depends on a desktop session. Discovery, listing and starting an MCP ser
 }
 ```
 
-Choose one or both backends. Android needs a local Docker daemon and a user
-who already has access to it. Docker access is privileged. The module does
-not add users to the Docker group. The iOS module enables nix-ld so the
+Android defaults to the local Docker daemon and adds the fleet user to the
+privileged `docker` group. A running user manager may need a fresh login or
+reboot after group changes. Explicitly disabling Docker, using rootless
+Docker or using Podman's Docker compatibility disables Android by default.
+Set `fleet.phone.android.enable = false;` to omit the Android defaults.
+
+iOS enables graphics, the `render` group for the fleet user and nix-ld so the
 launcher can share x86Sim's GPU helper across phones without a separate
-AppImage mount namespace per call. The iOS backend needs unprivileged user
+AppImage mount namespace per call. Explicitly disabling nix-ld omits iOS.
+Set `fleet.phone.ios.enable = false;` to omit the iOS defaults.
+The iOS backend needs unprivileged user
 namespaces, a working systemd user manager, disk space and a Vulkan device or
 software renderer. Use an account with lingering enabled for long-running work.
 
-Run the following as the fleet user after activating the host configuration.
-Skip disabled platforms.
+The system build installs the launchers. Runtime data stays local to the
+host. Run these commands as the fleet user for the platforms you need.
+Check your authorization for the iOS runtime before downloading it.
 
 ```sh
 fleet-phone prepare android
@@ -129,8 +141,8 @@ Someone with shell access to this account can inspect or control its phones.
 
 ## Verification
 
-`nix flake check` runs offline unit tests and the existing desktop VM
-regression test with phones disabled. For live checks on a prepared host,
+`nix flake check` runs offline unit tests, host profile checks and a VM
+test of default discovery in Codex and Claude Code. For live checks on a prepared host,
 provide a trusted test APK and/or IPA. This exercise creates and erases real
 sessions, tests viewer authorization, records short videos and verifies
 cleanup after killing each backend's MCP client and worker. The iOS reset

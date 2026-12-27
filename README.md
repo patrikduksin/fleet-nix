@@ -35,9 +35,12 @@ tooling) and imports `fleet.nixosModules.default`.
 - **Agent desktops** give each session a temporary screen with DRI3 GPU render
   node support when available, automatic `DISPLAY` inheritance, Codex MCP
   auto-approval, and cleanup of shell-launched GUI processes on close. See [Using private desktops](#using-private-desktops).
-- **Agent phones** are opt-in. The [phone module](packages/phone/README.md)
-  gives agents local iOS and Android sessions with a shared CLI and stdio MCP,
-  screenshots, recording and a loopback viewer.
+- **Agent phones** are enabled by default on x86-64 Linux. The
+  [phone module](packages/phone/README.md) registers `fleet_phone` with Codex
+  and Claude Code and adds instructions for the available platforms.
+  Android uses apksim with local Docker and grants the fleet user privileged
+  Docker access. iOS uses x86Sim with nix-ld and graphics support. Devices
+  start on demand. Set `fleet.phone.enable = false;` to opt out.
 - **Recovery and power** (`modules/recovery.nix`): hardware watchdog,
   `panic`/`panic_on_oops` reboot, performance CPU governor, masked sleep targets,
   local network recovery, a disk reserve and `fleet-doctor`.
@@ -102,13 +105,31 @@ cgroup. systemd removes the runtime directory, including the Chromium profile,
 when the service stops. A long-lived MCP client can retain its screen between
 turns. Close it explicitly when done.
 
-### Agent configuration
+## Using private phones
+
+Start a fresh agent session and ask it to open a local APK or an iOS build,
+test the app and record the result. Both platforms provide screen capture,
+an accessibility tree, touch input and video recording. Phones work even
+with the desktop disabled. No phone starts during discovery.
+
+- Android pulls the pinned apksim image on the first open. APKs with native
+  code need x86_64 libraries.
+- On a host authorized to run the iOS software, prepare the runtime once
+  with `fleet-phone prepare ios`. The runtime and clean template stay local.
+- Run `fleet-phone doctor` to check readiness. `fleet-phone list` shows
+  sessions. Use `fleet-phone view ID` to watch or add `--control` for input.
+
+See the [setup, runtime requirements and tool guide](packages/phone/README.md).
+
+## Agent configuration
 
 `/etc/fleet/AGENTS.md` is the shared guide. Codex loads it as system defaults
 in `/etc/codex/config.toml`, and Claude Code reads `/etc/claude-code/CLAUDE.md`.
 Local settings can take precedence. Both CLIs get a stdio server named
 `fleet_desktop` at `/run/current-system/sw/bin/fleet-desktop-mcp`. The user unit
 `fleet-claude-mcp` adds it through Claude's CLI only if the name is free.
+The same registration mechanism provides `fleet_phone` at
+`/run/current-system/sw/bin/fleet-phone-mcp` when phones are enabled.
 It leaves other servers, user instructions and approval settings alone.
 For T3 clients with a separate MCP registry, add that same command as an
 environment stdio server. Existing sessions may need a new thread to discover it.
@@ -181,6 +202,12 @@ fleet = {
     memoryPerSpace = "6G";
     swapPerSpace = "1G";
   };
+  phone = {
+    enable = true; # x86_64-linux
+    mcp = true;
+    android = { enable = true; maxSessions = 4; };
+    ios = { enable = true; maxSessions = 2; };
+  };
   watchdog = { hardware = true; network = true; };
   power = { performanceGovernor = true; disableSleep = true; };
   tools = { enable = true; };
@@ -190,6 +217,11 @@ fleet = {
 };
 ```
 
+Disabling `phone.enable` removes phone support and the defaults it supplies.
+Set `phone.android.enable` or `phone.ios.enable` to false for one platform,
+or `phone.mcp = false;` to keep only the phone CLI. Check for any custom
+definition before removing a CLI-created `fleet_phone` entry in Claude Code.
+
 Disabling either `desktop.enable` or `desktop.agentSpaces` removes the desktop
 package and system registration. If you disable MCP or roll back, remove the
 CLI-created user entry with `claude mcp remove --scope user fleet_desktop` and
@@ -197,7 +229,8 @@ remove any separate T3 environment registration. Check for any custom
 definition first. Rebuild and start new agent sessions to pick up changes.
 
 Run `nix flake check` on x86-64 Linux with KVM for the unit tests and the
-NixOS VM integration test. The VM exercises the real CLIs, passwordless and
+NixOS VM integration test. The VM exercises default phone discovery without
+runtime downloads, both agent CLIs, passwordless and
 password-required sudo, per-thread display inheritance, nested shells,
 two managed desktops with elevation blocked,
 viewer access, browser isolation, hard client termination, disk pressure,

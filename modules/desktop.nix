@@ -10,7 +10,7 @@ let
   cfg = fleet.desktop;
   enabled = cfg.enable && cfg.agentSpaces;
   mcp = enabled && cfg.desktopMcp;
-  phoneMcp = fleet.phone.enable && fleet.phone.mcp;
+  phoneMcp = fleet.phone.platforms != [ ] && fleet.phone.mcp;
   autoDisplay = mcp && cfg.shellIntegration;
   shellHook = "/etc/fleet/agent-shell.sh";
   package = import ../packages/desktop { inherit cfg pkgs; };

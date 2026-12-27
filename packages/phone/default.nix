@@ -1,11 +1,17 @@
 { pkgs, cfg }:
 let
   inherit (pkgs) lib;
+  android = builtins.elem "android" cfg.platforms;
+  ios = builtins.elem "ios" cfg.platforms;
   simulator = import ./x86sim.nix { inherit pkgs; };
   settings = pkgs.writeText "fleet-phone.json" (
     builtins.toJSON {
-      inherit (cfg) idleSeconds ios;
+      inherit (cfg) idleSeconds;
+      ios = cfg.ios // {
+        enable = ios;
+      };
       android = cfg.android // {
+        enable = android;
         # aglose/apksim 0.107.0, linux/amd64.
         image = "ghcr.io/aglose/apksim@sha256:460851247d3f5efbd5313305ed5d9adc9dd260d55dd3fc6926eb5019f9dd90ab";
       };
@@ -15,11 +21,11 @@ let
     pkgs.systemd
     pkgs.coreutils
   ]
-  ++ lib.optionals cfg.android.enable [
+  ++ lib.optionals android [
     pkgs.docker-client
     pkgs.ffmpeg-headless
   ]
-  ++ lib.optional cfg.ios.enable simulator;
+  ++ lib.optional ios simulator;
 in
 pkgs.runCommand "fleet-phone" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
   mkdir -p "$out/bin" "$out/lib"

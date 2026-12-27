@@ -101,17 +101,23 @@ class Phones(unittest.TestCase):
             self.assertEqual(call("devices"), [])
 
     def test_no_runtime_started_on_discovery(self):
-        cfg = {"ios": {"enable": False}, "android": {"enable": True}}
-        with (
-            patch("phone.configuration", return_value=cfg),
-            patch("phone.Lease") as lease,
-        ):
-            tools = phone.reply(phone.Client(), "tools/list", {})["tools"]
-            names = [t["name"] for t in tools]
-            self.assertNotIn("open_ios", names)
-            self.assertIn("open_android", names)
-            self.assertIn("open_url", names)
-            lease.assert_not_called()
+        for enabled in ({"android"}, {"ios"}, {"android", "ios"}):
+            cfg = {p: {"enable": p in enabled} for p in ("android", "ios")}
+            with (
+                self.subTest(enabled=enabled),
+                patch("phone.configuration", return_value=cfg),
+                patch("phone.Lease") as lease,
+            ):
+                client = phone.Client()
+                intro = phone.reply(client, "initialize", {})["instructions"]
+                tools = phone.reply(client, "tools/list", {})["tools"]
+                names = [t["name"] for t in tools]
+                for platform in cfg:
+                    name = f"open_{platform}"
+                    self.assertEqual(name in names, platform in enabled)
+                    self.assertEqual(name in intro, platform in enabled)
+                self.assertIn("open_url", names)
+                lease.assert_not_called()
 
     def test_validated_inputs_and_defaults(self):
         for name, args in [

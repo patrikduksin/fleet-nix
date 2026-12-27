@@ -171,11 +171,16 @@ class Client:
 
 def reply(client, method, params):
     if method == "initialize":
+        cfg = configuration()
+        starters = [f"open_{p}" for p in ("ios", "android") if cfg[p]["enable"]]
         return {
             "protocolVersion": params.get("protocolVersion", "2025-06-18"),
             "serverInfo": {"name": "fleet_phone", "version": "1.0"},
             "capabilities": {"tools": {}},
-            "instructions": "Open a private phone with open_ios or open_android. Use devices for IDs. Close it when done.",
+            "instructions": (
+                f"Open a private phone with {' or '.join(starters)}. "
+                "Use devices for IDs. Close it when done."
+            ),
         }
     if method == "ping":
         return {}

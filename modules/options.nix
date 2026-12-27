@@ -77,7 +77,7 @@ in
         description = ''
           Only reboot when the kernel, initrd or kernel modules actually changed,
           and defer T3 Code restarts and reboots while agent runs, workflows or
-          private desktops are active.
+          private desktops or phones are active.
         '';
       };
       applyAt = mkOption {
