@@ -21,6 +21,18 @@
         touch "$out"
       '';
 
+    checks.x86_64-linux.phones =
+      let pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      in pkgs.runCommand "fleet-phone-tests" { } ''
+        export PYTHONPATH=${./packages/phone}:${./packages}
+        ${pkgs.python3}/bin/python3 -B ${./tests/test_phone.py}
+        touch "$out"
+      '';
+
+    checks.x86_64-linux.phone-module = import ./tests/phone-module.nix {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+    };
+
     checks.x86_64-linux.workstation = import ./tests/vm.nix {
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       module = self.nixosModules.default;
@@ -36,6 +48,7 @@
         ./modules/t3.nix
         ./modules/fleet-link.nix
         ./modules/desktop.nix
+        ./modules/phone.nix
         ./modules/recovery.nix
         ./modules/doctor.nix
       ];

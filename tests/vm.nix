@@ -76,6 +76,8 @@ pkgs.testers.runNixOSTest {
     machine.succeed("test -r /run/fleet-network-watchdog/status.json")
     machine.succeed("cmp /etc/claude-code/CLAUDE.md /etc/fleet/AGENTS.md")
     machine.succeed("grep -F 'passwordless sudo' /etc/fleet/AGENTS.md && grep -F 'passwordless sudo' /etc/codex/config.toml")
+    machine.fail("command -v fleet-phone")
+    machine.fail("grep -q fleet_phone /etc/codex/config.toml")
     machine.succeed(as_user("codex mcp get fleet_desktop --json | jq -e '.enabled'"))
     machine.succeed(as_user("jq -e '.mcpServers.fleet_desktop.command' ~/.claude.json"))
     machine.succeed(as_user("systemctl --user restart fleet-claude-mcp.service"))

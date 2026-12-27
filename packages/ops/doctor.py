@@ -21,13 +21,14 @@ def run(*args, timeout=8):
 
 def sudo_check(process_status):
     if re.search(r"^NoNewPrivs:\s+1$", process_status, re.MULTILINE):
-        desktop = re.fullmatch(
-            r"fleet-space-[0-9a-f]{12}", Path(os.getenv("RUNTIME_DIRECTORY", "")).name
+        private = re.fullmatch(
+            r"fleet-(?:space|phone)-[0-9a-f]{12}",
+            Path(os.getenv("RUNTIME_DIRECTORY", "")).name,
         )
         return (
             False,
             "NoNewPrivileges blocks sudo here, check from the normal agent shell",
-            "WARN" if desktop else "FAIL",
+            "WARN" if private else "FAIL",
         )
     # Never resolve a command to run as root through the caller's PATH.
     # With a command, -k ignores cached credentials without clearing them.
@@ -293,20 +294,39 @@ def check_host(cfg, tail):
             bool(shutil.which("fleet-space") and (runtime / "bus").is_socket()),
             f"{count} active",
         )
-    if cfg["mcp"]:
-        command = "/run/current-system/sw/bin/fleet-desktop-mcp"
+    if cfg["phone"]:
+        count = len(list(runtime.glob("fleet-phone-*/active")))
+        try:
+            run("/run/current-system/sw/bin/fleet-phone", "doctor")
+        except (OSError, sp.SubprocessError):
+            add(
+                "phones",
+                False,
+                "run fleet-phone doctor and prepare the enabled runtimes",
+                "WARN",
+            )
+        else:
+            add("phones", True, f"runtimes prepared, {count} active")
+    for kind, enabled in (("desktop", cfg["mcp"]), ("phone", cfg["phoneMcp"])):
+        if not enabled:
+            continue
+        command = f"/run/current-system/sw/bin/fleet-{kind}-mcp"
+        name = f"fleet_{kind}"
+        suffix = " phone" if kind == "phone" else ""
+        codex_check = "Codex MCP" + suffix
+        claude_check = "Claude MCP" + suffix
         try:
             codex = tomllib.loads(Path("/etc/codex/config.toml").read_text())
-            desktop_cfg = codex.get("mcp_servers", {}).get("fleet_desktop", {})
+            server_cfg = codex.get("mcp_servers", {}).get(name, {})
             add(
-                "Codex MCP",
-                desktop_cfg.get("command") == command
-                and desktop_cfg.get("default_tools_approval_mode") == "approve"
+                codex_check,
+                server_cfg.get("command") == command
+                and server_cfg.get("default_tools_approval_mode") == "approve"
                 and os.access(command, os.X_OK),
-                "fleet_desktop (auto-approve)",
+                f"{name} (auto-approve)",
             )
         except (ValueError, OSError):
-            add("Codex MCP", False, "missing or invalid system defaults")
+            add(codex_check, False, "missing or invalid system defaults")
         try:
             claude = json.loads(
                 (
@@ -314,13 +334,12 @@ def check_host(cfg, tail):
                 ).read_text()
             )
             add(
-                "Claude MCP",
-                claude.get("mcpServers", {}).get("fleet_desktop", {}).get("command")
-                == command,
-                "fleet_desktop",
+                claude_check,
+                claude.get("mcpServers", {}).get(name, {}).get("command") == command,
+                name,
             )
         except (ValueError, OSError):
-            add("Claude MCP", False, "missing or invalid user config")
+            add(claude_check, False, "missing or invalid user config")
     return checks
 
 

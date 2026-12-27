@@ -129,7 +129,7 @@ class TestDoctor(unittest.TestCase):
                 run.side_effect = error
                 self.assertFalse(doctor.sudo_check("")[0])
 
-    def test_only_private_desktops_expect_no_new_privileges(self):
+    def test_only_private_sessions_expect_no_new_privileges(self):
         with (
             patch.dict(os.environ, RUNTIME_DIRECTORY=""),
             patch("doctor.sp.run") as run,
@@ -137,6 +137,8 @@ class TestDoctor(unittest.TestCase):
             status = "Name:\tpython\nNoNewPrivs:\t1\nSeccomp:\t0"
             self.assertEqual(doctor.sudo_check(status)[2], "FAIL")
             os.environ["RUNTIME_DIRECTORY"] = "/run/user/1000/fleet-space-123456abcdef"
+            self.assertEqual(doctor.sudo_check(status)[2], "WARN")
+            os.environ["RUNTIME_DIRECTORY"] = "/run/user/1000/fleet-phone-123456abcdef"
             self.assertEqual(doctor.sudo_check(status)[2], "WARN")
             run.assert_not_called()
 
@@ -291,15 +293,24 @@ class TestUpdateApply(unittest.TestCase):
                 ["1 active T3 run", "1 running T3 workflow"],
             )
 
-    def test_desktop_busy_reasons(self):
+    def test_session_busy_reasons(self):
         with tempfile.TemporaryDirectory() as tmp:
             rt = Path(tmp)
-            self.assertEqual(update_apply.desktop_busy_reasons(rt), [])
+            self.assertEqual(update_apply.session_busy_reasons(rt), [])
             space = rt / "fleet-space-abcdef123456"
             space.mkdir()
             (space / "display").write_text(":101\n")
             self.assertEqual(
-                update_apply.desktop_busy_reasons(rt), ["1 active private desktop"]
+                update_apply.session_busy_reasons(rt), ["1 active private desktop"]
+            )
+
+            for suffix in ("a", "b"):
+                phone = rt / ("fleet-phone-abcdef12345" + suffix)
+                phone.mkdir()
+                (phone / "active").write_text("ios")
+            self.assertEqual(
+                update_apply.session_busy_reasons(rt),
+                ["1 active private desktop", "2 active private phones"],
             )
 
     def test_inhibitor_reasons_filters_relevant_blocks(self):

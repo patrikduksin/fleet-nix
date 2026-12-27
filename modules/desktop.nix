@@ -10,6 +10,7 @@ let
   cfg = fleet.desktop;
   enabled = cfg.enable && cfg.agentSpaces;
   mcp = enabled && cfg.desktopMcp;
+  phoneMcp = fleet.phone.enable && fleet.phone.mcp;
   autoDisplay = mcp && cfg.shellIntegration;
   shellHook = "/etc/fleet/agent-shell.sh";
   package = import ../packages/desktop { inherit cfg pkgs; };
@@ -122,14 +123,22 @@ in
       environment.etc."fleet/AGENTS.md".text = instructions;
       environment.etc."claude-code/CLAUDE.md".text = instructions;
     })
-    (lib.mkIf (fleet.agentInstructions.enable || mcp) {
+    (lib.mkIf (fleet.agentInstructions.enable || mcp || phoneMcp) {
       # System defaults keep user files and per-project overrides intact.
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "fleet-codex.toml" (
         lib.optionalAttrs fleet.agentInstructions.enable { developer_instructions = instructions; }
-        // lib.optionalAttrs mcp {
-          mcp_servers.fleet_desktop = {
-            command = command;
-            default_tools_approval_mode = "approve";
+        // lib.optionalAttrs (mcp || phoneMcp) {
+          mcp_servers = lib.optionalAttrs mcp {
+            fleet_desktop = {
+              inherit command;
+              default_tools_approval_mode = "approve";
+            };
+          } // lib.optionalAttrs phoneMcp {
+            fleet_phone = {
+              command = "/run/current-system/sw/bin/fleet-phone-mcp";
+              default_tools_approval_mode = "approve";
+              tool_timeout_sec = 540;
+            };
           };
         }
         // lib.optionalAttrs autoDisplay {
@@ -177,7 +186,7 @@ in
             ];
           };
     })
-    (lib.mkIf mcp {
+    (lib.mkIf (mcp || phoneMcp) {
       environment.systemPackages = [
         pkgs.codex
         pkgs.claude-code
@@ -185,7 +194,7 @@ in
       # Claude's managed-mcp.json would disable existing servers. Use its additive
       # user CLI instead, preserving any local definition under the same name.
       systemd.user.services.fleet-claude-mcp = {
-        description = "Register the private desktop with Claude Code";
+        description = "Register fleet MCP servers with Claude Code";
         wantedBy = [ "default.target" ];
         before = [ "t3code.service" ];
         unitConfig.ConditionUser = fleet.user;
@@ -197,11 +206,15 @@ in
         script = ''
           file="$HOME/.claude.json"
           if [ -n "''${CLAUDE_CONFIG_DIR:-}" ]; then file="$CLAUDE_CONFIG_DIR/.claude.json"; fi
-          if [ -e "$file" ]; then
-            ${pkgs.jq}/bin/jq -e 'type == "object"' "$file" >/dev/null
-            if ${pkgs.jq}/bin/jq -e '.mcpServers.fleet_desktop != null' "$file" >/dev/null; then exit 0; fi
-          fi
-          exec ${pkgs.claude-code}/bin/claude mcp add --scope user fleet_desktop -- ${command}
+          register() {
+            if [ -e "$file" ]; then
+              ${pkgs.jq}/bin/jq -e 'type == "object"' "$file" >/dev/null
+              if ${pkgs.jq}/bin/jq -e --arg key "$1" '.mcpServers[$key] != null' "$file" >/dev/null; then return; fi
+            fi
+            ${pkgs.claude-code}/bin/claude mcp add --scope user "$1" -- "$2"
+          }
+          ${lib.optionalString mcp "register fleet_desktop ${command}"}
+          ${lib.optionalString phoneMcp "register fleet_phone /run/current-system/sw/bin/fleet-phone-mcp"}
         '';
       };
     })

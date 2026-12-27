@@ -35,6 +35,7 @@ pkgs.runCommand "fleet-desktop" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
   mkdir -p "$out/bin" "$out/lib"
   cp ${./space.py} "$out/lib/space.py"
   cp ${./mcp.py} "$out/lib/mcp.py"
+  cp ${../agent_session.py} "$out/lib/agent_session.py"
   cp ${./LICENSE.t3os} "$out/lib/LICENSE.t3os"
   for pair in fleet-space:space fleet-desktop-mcp:mcp; do
     makeWrapper ${pkgs.python3}/bin/python3 "$out/bin/''${pair%:*}" \

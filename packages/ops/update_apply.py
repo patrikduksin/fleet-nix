@@ -2,7 +2,7 @@
 
 Only reboots when the booted kernel/initrd/modules actually differ from the
 current system profile, and only restarts T3 Code or reboots when no agent
-turns, active workflows, private desktops or shutdown inhibitors are active.
+turns, active workflows, private desktops, phones or shutdown inhibitors are active.
 """
 
 import argparse
@@ -169,18 +169,23 @@ def sqlite_busy_reasons(db_path):
     return reasons
 
 
-def desktop_busy_reasons(runtime_dir):
+def session_busy_reasons(runtime_dir):
     runtime_dir = Path(runtime_dir)
     if not runtime_dir.is_dir():
         return []
-    try:
-        count = len(list(runtime_dir.glob("fleet-space-*/display")))
-    except OSError:
-        return []
-    if count:
-        suffix = "" if count == 1 else "s"
-        return [f"{count} active private desktop{suffix}"]
-    return []
+    reasons = []
+    for pattern, kind in (
+        ("fleet-space-*/display", "desktop"),
+        ("fleet-phone-*/active", "phone"),
+    ):
+        try:
+            count = len(list(runtime_dir.glob(pattern)))
+        except OSError:
+            continue
+        if count:
+            suffix = "" if count == 1 else "s"
+            reasons.append(f"{count} active private {kind}{suffix}")
+    return reasons
 
 
 def collect_busy_reasons(user):
@@ -188,7 +193,7 @@ def collect_busy_reasons(user):
     reasons = []
     reasons.extend(inhibitor_reasons())
     reasons.extend(sqlite_busy_reasons(Path(pw.pw_dir) / ".t3/userdata/statev2.sqlite"))
-    reasons.extend(desktop_busy_reasons(Path(f"/run/user/{pw.pw_uid}")))
+    reasons.extend(session_busy_reasons(Path(f"/run/user/{pw.pw_uid}")))
     return reasons
 
 

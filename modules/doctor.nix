@@ -14,6 +14,8 @@ let
         ;
       workloadAware = cfg.updates.workloadAware;
       desktop = cfg.desktop.enable && cfg.desktop.agentSpaces;
+      phone = cfg.phone.enable;
+      phoneMcp = cfg.phone.enable && cfg.phone.mcp;
       mcp = cfg.desktop.enable && cfg.desktop.agentSpaces && cfg.desktop.desktopMcp;
       instructions = cfg.agentInstructions.enable;
     }

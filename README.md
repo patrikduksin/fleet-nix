@@ -25,7 +25,7 @@ tooling) and imports `fleet.nixosModules.default`.
   agents-nix: T3 Code, Claude Code, Codex) is updated and switched to every 2
   hours. Updates are workload-aware by default (`fleet-update-apply` runs every
   15 minutes): a new T3 Code build is picked up via a quick `t3code.service`
-  restart once no runs, workflows, private desktops or shutdown inhibitors are
+  restart once no runs, workflows, private desktops, phones or shutdown inhibitors are
   active, and the machine only reboots when the kernel, initrd or kernel modules
   actually changed and the host is idle.
   Logs: `journalctl -u fleet-update-switch`, `journalctl -u fleet-update-reboot`, `journalctl -u fleet-update-apply`.
@@ -35,6 +35,9 @@ tooling) and imports `fleet.nixosModules.default`.
 - **Agent desktops** give each session a temporary screen with DRI3 GPU render
   node support when available, automatic `DISPLAY` inheritance, Codex MCP
   auto-approval, and cleanup of shell-launched GUI processes on close. See [Using private desktops](#using-private-desktops).
+- **Agent phones** are opt-in. The [phone module](packages/phone/README.md)
+  gives agents local iOS and Android sessions with a shared CLI and stdio MCP,
+  screenshots, recording and a loopback viewer.
 - **Recovery and power** (`modules/recovery.nix`): hardware watchdog,
   `panic`/`panic_on_oops` reboot, performance CPU governor, masked sleep targets,
   local network recovery, a disk reserve and `fleet-doctor`.
@@ -134,7 +137,7 @@ is waiting for the next reboot.
 
 - **sudo** runs `sudo -n -k -- id -u` with absolute NixOS paths and checks for
   UID 0. This ignores cached credentials for just that command. A failure in a
-  normal shell is an error. Inside a private desktop the expected restriction
+  normal shell is an error. Inside a private session the expected restriction
   produces a warning and the probe is skipped.
 - **Codex CLI defaults** and **Claude CLI defaults** report the local settings
   for installed clients. The checks read the system and user Codex config,
